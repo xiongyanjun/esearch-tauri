@@ -1,0 +1,22 @@
+# 依赖与构建产物
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+target/
+
+# 运行日志 / 本地配置
+*.log
+*.local
+.env
+.env.*
+
+# 编辑器 / 工具
+.claude/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# 未使用的历史文件暂存区（不提交）
+_archive_unused/

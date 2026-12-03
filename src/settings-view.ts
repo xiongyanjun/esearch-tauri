@@ -1,0 +1,272 @@
+// 设置视图：外观 / 快捷键 / AI 服务。直接嵌在主窗里（index.html 的 #view-settings），
+// 不再单独开窗口；打开时主窗由 Rust 调成 520×620，关闭后回到原来的视图尺寸。
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import {
+  accelToDisplay,
+  codeToToken,
+  MODIFIER_CODES,
+  paintTheme,
+  THEME_KEY,
+  type LlmConfig,
+  type Theme,
+} from "./shared";
+
+export type SettingsView = {
+  /** 离开设置视图前调用：把 500ms 防抖里还没保存的 AI 配置立即写入。 */
+  beforeLeave: () => Promise<void>;
+  /** 设置视图变为可见时调用（刷新快捷键等）。 */
+  onShow: () => void;
+};
+
+export function initSettingsView(opts: { onClose: () => void }): SettingsView {
+  const root = document.getElementById("view-settings")!;
+  const isActive = () => !root.hidden;
+
+  // ---------- 状态提示（底部） ----------
+  const statusEl = document.getElementById("settings-status")!;
+  let statusTimer = 0;
+
+  function setStatus(msg: string, kind: "" | "ok" | "err" = "") {
+    statusEl.textContent = msg;
+    statusEl.className = kind ? `status ${kind}` : "status";
+    window.clearTimeout(statusTimer);
+    if (kind === "ok") {
+      statusTimer = window.setTimeout(() => {
+        statusEl.textContent = "";
+        statusEl.className = "status";
+      }, 2200);
+    }
+  }
+
+  // ---------- 外观主题 ----------
+  const themeBtns = Array.from(
+    document.querySelectorAll<HTMLButtonElement>("[data-theme-choice]"),
+  );
+  let themeChoice: Theme = "system";
+
+  function markTheme(t: Theme) {
+    themeChoice = t;
+    paintTheme(t);
+    for (const b of themeBtns) {
+      b.setAttribute("aria-checked", String(b.dataset.themeChoice === t));
+    }
+  }
+
+  async function chooseTheme(t: Theme) {
+    markTheme(t);
+    try {
+      await invoke<string>("set_theme", { theme: t });
+    } catch (e) {
+      setStatus(`主题保存失败：${e}`, "err");
+    }
+  }
+
+  for (const b of themeBtns) {
+    b.addEventListener("click", () => void chooseTheme(b.dataset.themeChoice as Theme));
+  }
+
+  // 启动：内联脚本已按缓存上色，这里再与 Rust 侧保存值对齐
+  (() => {
+    let cached: string | null = null;
+    try {
+      cached = localStorage.getItem(THEME_KEY);
+    } catch {
+      /* ignore */
+    }
+    if (cached === "system" || cached === "light" || cached === "dark") markTheme(cached);
+    invoke<Theme>("get_theme")
+      .then((t) => markTheme(t))
+      .catch(() => {});
+  })();
+
+  window
+    .matchMedia("(prefers-color-scheme: light)")
+    .addEventListener("change", () => {
+      if (themeChoice === "system") markTheme("system");
+    });
+
+  // 其它视图/覆盖窗改了主题也同步
+  listen<Theme>("theme-changed", (e) => markTheme(e.payload)).catch(() => {});
+
+  // ---------- 全局快捷键 ----------
+  const hkDisplay = document.getElementById("hotkey-display") as HTMLElement;
+  const hkRecordBtn = document.getElementById("btn-hotkey-record") as HTMLButtonElement;
+  const hkHint = document.getElementById("hotkey-hint")!;
+
+  function setHotkeyLabels(accel: string) {
+    hkDisplay.textContent = accelToDisplay(accel || "（未设置）");
+  }
+
+  let recording = false;
+
+  async function refreshHotkeyDisplay() {
+    try {
+      const hk = await invoke<string>("get_hotkey");
+      setHotkeyLabels(hk);
+    } catch (e) {
+      hkDisplay.textContent = `读取失败：${e}`;
+    }
+  }
+
+  function startRecording() {
+    if (recording) return;
+    recording = true;
+    hkRecordBtn.textContent = "按键中…";
+    hkDisplay.textContent = "请按组合键";
+    hkDisplay.classList.add("recording");
+    hkHint.textContent = "按下新的组合键；Esc 取消。";
+  }
+
+  function stopRecording() {
+    recording = false;
+    hkRecordBtn.textContent = "修改…";
+    hkDisplay.classList.remove("recording");
+  }
+
+  hkRecordBtn.addEventListener("click", startRecording);
+
+  window.addEventListener("keydown", async (e) => {
+    if (!isActive() || !recording) return;
+    e.preventDefault();
+    // 录制时 Esc 只取消录制，不能继续冒泡到「关闭设置」的监听器。
+    e.stopImmediatePropagation();
+
+    if (e.key === "Escape") {
+      stopRecording();
+      await refreshHotkeyDisplay();
+      hkHint.textContent = "已取消。点按「修改…」后按下新组合键，需包含 Ctrl、Alt 或 Shift。";
+      return;
+    }
+    if (MODIFIER_CODES.has(e.code)) return; // 只按了修饰键，继续等主键
+
+    const token = codeToToken(e.code);
+    if (!token) return;
+
+    const mods: string[] = [];
+    if (e.ctrlKey || e.metaKey) mods.push("CommandOrControl");
+    if (e.altKey) mods.push("Alt");
+    if (e.shiftKey) mods.push("Shift");
+    if (mods.length === 0) {
+      hkHint.textContent = "快捷键需至少包含 Ctrl、Alt 或 Shift 之一，请重新按。";
+      return;
+    }
+
+    const accel = [...mods, token].join("+");
+    stopRecording();
+    hkDisplay.textContent = "保存中…";
+    try {
+      const saved = await invoke<string>("set_hotkey", { accel });
+      setHotkeyLabels(saved);
+      hkHint.textContent = "已保存并生效，重启后自动恢复。";
+    } catch (err) {
+      hkHint.textContent = `保存失败（可能被占用或无效）：${err}`;
+      await refreshHotkeyDisplay();
+    }
+  });
+
+  // ---------- AI 服务配置（改动自动保存） ----------
+  const llmBase = document.getElementById("llm-base") as HTMLInputElement;
+  const llmKey = document.getElementById("llm-key") as HTMLInputElement;
+  const llmModel = document.getElementById("llm-model") as HTMLInputElement;
+  const llmSystem = document.getElementById("llm-system") as HTMLTextAreaElement;
+  const llmKeyToggle = document.getElementById("llm-key-toggle") as HTMLButtonElement;
+
+  let llmLoaded: LlmConfig = {
+    base_url: "",
+    api_key: "",
+    model: "",
+    system_prompt: "",
+    image_prompt: "",
+  };
+  let llmDirty = false;
+  let llmSaveTimer = 0;
+
+  (async () => {
+    try {
+      llmLoaded = await invoke<LlmConfig>("get_llm_config");
+      llmBase.value = llmLoaded.base_url || "";
+      llmKey.value = llmLoaded.api_key || "";
+      llmModel.value = llmLoaded.model || "";
+      llmSystem.value = llmLoaded.system_prompt || "";
+    } catch (e) {
+      setStatus(`读取配置失败：${e}`, "err");
+    }
+  })();
+
+  async function flushLlm(): Promise<boolean> {
+    if (!llmDirty) return true;
+    // 只改界面上这几项，保留配置里未展示的字段（如识图提示词）
+    let base = llmLoaded;
+    try {
+      base = await invoke<LlmConfig>("get_llm_config");
+    } catch {
+      /* 读取失败时沿用启动时载入的配置 */
+    }
+    const cfg: LlmConfig = {
+      ...base,
+      base_url: llmBase.value.trim(),
+      api_key: llmKey.value.trim(),
+      model: llmModel.value.trim(),
+      system_prompt: llmSystem.value,
+    };
+    try {
+      await invoke("set_llm_config", { config: cfg });
+      llmLoaded = cfg;
+      llmDirty = false;
+      setStatus("已保存", "ok");
+      return true;
+    } catch (e) {
+      setStatus(`保存失败：${e}`, "err");
+      return false;
+    }
+  }
+
+  function scheduleLlmSave() {
+    llmDirty = true;
+    window.clearTimeout(llmSaveTimer);
+    llmSaveTimer = window.setTimeout(() => void flushLlm(), 500);
+  }
+
+  for (const el of [llmBase, llmKey, llmModel, llmSystem]) {
+    el.addEventListener("input", scheduleLlmSave);
+  }
+
+  llmKeyToggle.addEventListener("click", () => {
+    const show = llmKey.type === "password";
+    llmKey.type = show ? "text" : "password";
+    llmKeyToggle.textContent = show ? "隐藏" : "显示";
+    llmKeyToggle.setAttribute("aria-label", show ? "隐藏密钥" : "显示密钥");
+    llmKey.focus();
+  });
+
+  // ---------- 关闭设置视图 ----------
+  async function closeView() {
+    if (recording) stopRecording();
+    window.clearTimeout(llmSaveTimer);
+    const ok = await flushLlm();
+    if (!ok) return; // 保存失败就留在设置里，避免改动丢失
+    opts.onClose();
+  }
+
+  document.getElementById("settings-close")!.addEventListener("click", () => void closeView());
+  document.getElementById("settings-done")!.addEventListener("click", () => void closeView());
+
+  window.addEventListener("keydown", (e) => {
+    if (!isActive() || recording) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      void closeView();
+    }
+  });
+
+  return {
+    beforeLeave: async () => {
+      window.clearTimeout(llmSaveTimer);
+      await flushLlm();
+    },
+    onShow: () => {
+      void refreshHotkeyDisplay();
+    },
+  };
+}

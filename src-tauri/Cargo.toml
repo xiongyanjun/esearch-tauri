@@ -1,0 +1,57 @@
+[package]
+name = "esearch-tauri"
+version = "0.1.0"
+description = "eSearch 的 Tauri 2 + Rust 重写：框选截图 / OCR / AI 提问"
+authors = ["eSearch contributors"]
+edition = "2021"
+rust-version = "1.77"
+
+# 供移动端使用（Tauri 2 约定）
+[lib]
+name = "esearch_tauri_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-clipboard-manager = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+xcap = "0.9.11"
+image = { version = "0.25", default-features = false, features = ["png"] }
+arboard = "3.7"
+# 大模型（AI 提问）：Rust 侧发 HTTP 请求（规避 CORS、密钥不经页面网络）
+reqwest = { version = "0.12", features = ["json"] }
+# 仅用于接收 xcap 的日志（排查截屏后端问题）
+log = "0.4"
+
+# Windows 原生：UI Automation 元素级识别（只启用需要的模块；版本与 tauri 依赖树一致）
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_Ole",
+    "Win32_System_Variant",
+    "Win32_UI_Accessibility",
+] }
+
+# —— 其余原生能力按需启用（xcap/image/base64 已启用）——
+# ort = "2"               # 若改走 Rust 侧 OCR（当前走前端 onnxruntime-web）
+# rdev = "0.5"            # 全局键鼠监听（替代 uiohook-napi）
+# global-hotkey = "0.6"   # 全局快捷键（也可用 tauri-plugin-global-shortcut）
+# arboard = "3"           # 剪贴板（也可用 tauri-plugin-clipboard-manager）
+# ashpd = "0.9"           # Wayland 门户（替代 myde-dbus，仅 Linux）
+
+# 磁盘紧张时减小 dev 产物（本机 C 盘余量小）
+[profile.dev]
+debug = false
+incremental = false
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

@@ -1,0 +1,603 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>clip</title>
+    <script>
+      // 与主窗共用 localStorage 键，首帧前套用主题；覆盖窗的浮层跟随主窗外观。
+      (function () {
+        try {
+          var t = localStorage.getItem("esearch.theme") || "system";
+          var dark = matchMedia("(prefers-color-scheme: dark)").matches;
+          document.documentElement.dataset.theme =
+            t === "light" || t === "dark" ? t : dark ? "dark" : "light";
+        } catch (e) {}
+      })();
+    </script>
+    <style>
+      /* 框选覆盖层：浮在截图之上的功能层。浮层材质跟随主窗主题（深色玻璃 / 浅色玻璃），
+         截图本身与选区外的压暗层始终是内容层，不随主题变化。 */
+      :root {
+        color-scheme: dark;
+        --glass: rgba(28, 28, 30, 0.72);
+        --glass-solid: #2c2c2e;
+        --glass-border: rgba(255, 255, 255, 0.16);
+        --glass-border-strong: rgba(255, 255, 255, 0.34);
+        --panel: rgba(28, 28, 30, 0.9);
+        --popover: rgba(44, 44, 46, 0.98);
+        --label: #f5f5f7;
+        --label-2: #aeaeb2;
+        --label-3: #8e8e93;
+        --accent: #0a84ff;
+        --accent-hover: #409cff;
+        --accent-soft: rgba(10, 132, 255, 0.2);
+        --accent-border: rgba(10, 132, 255, 0.38);
+        --danger: #ff6961;
+        --danger-soft: rgba(255, 69, 58, 0.14);
+        --warning: #ffd60a;
+        --fill: rgba(255, 255, 255, 0.1);
+        --fill-hover: rgba(255, 255, 255, 0.17);
+        --swatch-ring: rgba(255, 255, 255, 0.22);
+        --swatch-on: #ffffff;
+        --scroll-thumb: rgba(255, 255, 255, 0.24);
+        --spinner-track: rgba(255, 255, 255, 0.2);
+        --radius-sm: 6px;
+        --radius: 8px;
+        --radius-lg: 14px;
+        --shadow: 0 12px 32px rgba(0, 0, 0, 0.38), 0 1px 2px rgba(0, 0, 0, 0.4);
+        --hairline: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+        --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI",
+          "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+        --mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
+      }
+      :root[data-theme="light"] {
+        color-scheme: light;
+        --glass: rgba(255, 255, 255, 0.78);
+        --glass-solid: #f2f2f7;
+        --glass-border: rgba(0, 0, 0, 0.12);
+        --glass-border-strong: rgba(0, 0, 0, 0.32);
+        --panel: rgba(255, 255, 255, 0.94);
+        --popover: rgba(255, 255, 255, 0.98);
+        --label: #1d1d1f;
+        --label-2: #6e6e73;
+        --label-3: #6e6e73;
+        --accent: #0071e3;
+        --accent-hover: #0077ed;
+        --accent-soft: rgba(0, 113, 227, 0.12);
+        --accent-border: rgba(0, 113, 227, 0.36);
+        --danger: #d70015;
+        --danger-soft: rgba(215, 0, 21, 0.1);
+        --warning: #9a5b00;
+        --fill: rgba(0, 0, 0, 0.06);
+        --fill-hover: rgba(0, 0, 0, 0.11);
+        --swatch-ring: rgba(0, 0, 0, 0.18);
+        --swatch-on: #1d1d1f;
+        --scroll-thumb: rgba(0, 0, 0, 0.22);
+        --spinner-track: rgba(0, 0, 0, 0.16);
+        --shadow: 0 12px 32px rgba(0, 0, 0, 0.18), 0 1px 2px rgba(0, 0, 0, 0.12);
+        --hairline: inset 0 1px 0 rgba(255, 255, 255, 0.7);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: #000;
+        cursor: crosshair;
+        user-select: none;
+        font-family: var(--font);
+        color: var(--label);
+        -webkit-font-smoothing: antialiased;
+      }
+      #c {
+        position: fixed;
+        inset: 0;
+        display: block;
+      }
+      /* 隐藏前铺满窗口的纯色层：隐藏窗口会保留最后一帧合成画面，复用 show() 时会先
+         呈现它；不盖住的话，下次开始截图会闪一下上一张截图（见 src/clip.ts closeOverlay）。 */
+      #veil {
+        position: fixed;
+        inset: 0;
+        z-index: 999;
+        background: #000;
+        pointer-events: none;
+      }
+
+      /* 玻璃功能层 */
+      .glass {
+        background: var(--glass);
+        backdrop-filter: blur(28px) saturate(1.4);
+        -webkit-backdrop-filter: blur(28px) saturate(1.4);
+        border: 1px solid var(--glass-border);
+        box-shadow: var(--shadow), var(--hairline);
+      }
+
+      /* 通用按键提示 */
+      kbd {
+        display: inline-block;
+        min-width: 18px;
+        padding: 1px 5px;
+        border-radius: 5px;
+        background: var(--fill);
+        border: 1px solid var(--glass-border);
+        border-bottom-width: 2px;
+        font: 600 10.5px/1.5 var(--mono);
+        color: var(--label);
+        text-align: center;
+      }
+
+      /* 跟随选区的工具面板 */
+      #tools {
+        position: fixed;
+        left: 16px;
+        top: 16px;
+        display: none;
+        flex-direction: row;
+        align-items: center;
+        gap: 2px;
+        padding: 6px;
+        border-radius: var(--radius-lg);
+        background: var(--glass);
+        backdrop-filter: blur(28px) saturate(1.4);
+        -webkit-backdrop-filter: blur(28px) saturate(1.4);
+        border: 1px solid var(--glass-border);
+        box-shadow: var(--shadow), var(--hairline);
+        z-index: 20;
+      }
+      #tools .sep {
+        width: 1px;
+        height: 22px;
+        background: var(--glass-border);
+        margin: 0 3px;
+        flex: 0 0 auto;
+      }
+      #tools .grp {
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        gap: 2px;
+        padding: 0;
+      }
+      #tools button {
+        position: relative;
+        width: 36px;
+        height: 36px;
+        display: grid;
+        place-items: center;
+        border: 1px solid transparent;
+        border-radius: var(--radius);
+        background: transparent;
+        color: var(--label-2);
+        cursor: pointer;
+        transition: background 0.12s ease, color 0.12s ease, transform 0.06s ease;
+      }
+      #tools button:hover {
+        background: var(--fill);
+        color: var(--label);
+      }
+      #tools button:active {
+        transform: scale(0.94);
+      }
+      #tools button:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 1px;
+      }
+      #tools button.on {
+        background: var(--accent-soft);
+        color: var(--accent);
+        border-color: var(--accent-border);
+      }
+      #tools button svg {
+        width: 19px;
+        height: 19px;
+        stroke: currentColor;
+        fill: none;
+        stroke-width: 1.8;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        pointer-events: none;
+      }
+      /* 悬浮提示 */
+      #tools button[data-tip]::after {
+        content: attr(data-tip);
+        position: absolute;
+        left: 50%;
+        top: calc(100% + 8px);
+        transform: translateX(-50%) scale(0.96);
+        padding: 4px 8px;
+        border-radius: var(--radius-sm);
+        background: var(--popover);
+        color: var(--label);
+        font-size: 11.5px;
+        white-space: nowrap;
+        border: 1px solid var(--glass-border);
+        box-shadow: var(--shadow);
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.12s ease, transform 0.12s ease;
+        z-index: 60;
+      }
+      #tools button[data-tip]:hover::after {
+        opacity: 1;
+        transform: translateX(-50%) scale(1);
+      }
+      #tools .colors {
+        display: flex;
+        gap: 7px;
+        align-items: center;
+        padding: 0 3px;
+      }
+      #tools .colors button {
+        width: 20px;
+        height: 20px;
+        border-radius: 50%;
+        border: 2px solid var(--swatch-ring);
+        transition: transform 0.1s ease, box-shadow 0.12s ease, border-color 0.12s ease;
+      }
+      #tools .colors button:hover {
+        transform: scale(1.12);
+      }
+      #tools .colors button.on {
+        border-color: var(--swatch-on);
+        box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55);
+      }
+      #tools input[type="range"] {
+        width: 76px;
+        height: 20px;
+        margin: 0 4px;
+        accent-color: var(--accent);
+        cursor: pointer;
+      }
+
+      /* 底部操作栏（跟随选区） */
+      #bar {
+        position: fixed;
+        display: none;
+        align-items: center;
+        gap: 2px;
+        padding: 6px;
+        border-radius: var(--radius-lg);
+        background: var(--glass);
+        backdrop-filter: blur(28px) saturate(1.4);
+        -webkit-backdrop-filter: blur(28px) saturate(1.4);
+        border: 1px solid var(--glass-border);
+        box-shadow: var(--shadow), var(--hairline);
+        z-index: 20;
+      }
+      #bar button {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 32px;
+        padding: 0 12px;
+        border: 1px solid transparent;
+        border-radius: var(--radius);
+        font-size: 12.5px;
+        font-weight: 500;
+        color: var(--label);
+        background: transparent;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: background 0.12s ease, transform 0.06s ease;
+      }
+      #bar button:hover {
+        background: var(--fill);
+      }
+      #bar button:active {
+        transform: scale(0.97);
+      }
+      #bar button:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 1px;
+      }
+      #bar button svg {
+        width: 16px;
+        height: 16px;
+        stroke: currentColor;
+        fill: none;
+        stroke-width: 1.8;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      #bar button.primary {
+        background: var(--accent);
+        color: #fff;
+        font-weight: 600;
+      }
+      #bar button.primary:hover {
+        background: var(--accent-hover);
+      }
+      #bar button.ghost {
+        color: var(--label-2);
+      }
+      #bar button.ghost:hover {
+        background: var(--fill);
+        color: var(--label);
+      }
+      #bar button.ghost.danger {
+        color: var(--danger);
+      }
+      #bar button.ghost.danger:hover {
+        background: var(--danger-soft);
+        color: var(--danger);
+      }
+      #bar .vsep {
+        width: 1px;
+        align-self: stretch;
+        margin: 4px 4px;
+        background: var(--glass-border);
+      }
+
+      /* 标注文字输入框 */
+      #textInput {
+        position: fixed;
+        display: none;
+        background: rgba(0, 0, 0, 0.25);
+        border: 1.5px dashed rgba(255, 255, 255, 0.8);
+        border-radius: 4px;
+        outline: none;
+        color: #ff3b30;
+        font-weight: 600;
+        padding: 0 3px;
+        caret-color: currentColor;
+      }
+
+      /* 状态提示 */
+      #status {
+        position: fixed;
+        bottom: 18px;
+        left: 50%;
+        transform: translateX(-50%);
+        display: none;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 16px;
+        border-radius: 999px;
+        background: var(--glass);
+        backdrop-filter: blur(28px) saturate(1.4);
+        -webkit-backdrop-filter: blur(28px) saturate(1.4);
+        border: 1px solid var(--glass-border);
+        box-shadow: var(--shadow), var(--hairline);
+        color: var(--warning);
+        font-size: 12px;
+        z-index: 30;
+      }
+      #status::before {
+        content: "";
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: currentColor;
+        box-shadow: 0 0 8px currentColor;
+        flex: 0 0 auto;
+      }
+
+      /* AI 识图结果面板 */
+      #aiPanel {
+        position: fixed;
+        left: 0;
+        top: 0;
+        width: 420px;
+        max-width: 42vw;
+        max-height: 70vh;
+        display: none;
+        flex-direction: column;
+        background: var(--panel);
+        backdrop-filter: blur(28px) saturate(1.4);
+        -webkit-backdrop-filter: blur(28px) saturate(1.4);
+        border: 1px solid var(--glass-border);
+        border-radius: var(--radius-lg);
+        box-shadow: var(--shadow), var(--hairline);
+        z-index: 40;
+        color: var(--label);
+        font-size: 13px;
+        overflow: hidden;
+      }
+      #aiPanel .ai-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 9px 12px;
+        border-bottom: 1px solid var(--glass-border);
+        font-weight: 600;
+        flex: 0 0 auto;
+      }
+      #aiPanel .ai-head .ai-title {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      #aiPanel .ai-badge {
+        display: inline-grid;
+        place-items: center;
+        width: 20px;
+        height: 20px;
+        border-radius: 6px;
+        background: var(--accent);
+        color: #fff;
+        font-size: 11px;
+        font-weight: 700;
+      }
+      #aiPanel .ai-actions {
+        display: flex;
+        gap: 6px;
+      }
+      #aiPanel .ai-actions button {
+        height: 26px;
+        border: 1px solid var(--glass-border);
+        border-radius: var(--radius-sm);
+        padding: 0 10px;
+        font-size: 12px;
+        color: var(--label);
+        background: var(--fill);
+        cursor: pointer;
+        transition: background 0.12s ease;
+      }
+      #aiPanel .ai-actions button:hover {
+        background: var(--fill-hover);
+      }
+      #aiPanel .ai-actions button:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 1px;
+      }
+      #aiBody {
+        padding: 12px 14px;
+        overflow: auto;
+        white-space: pre-wrap;
+        line-height: 1.65;
+        word-break: break-word;
+        flex: 1 1 auto;
+      }
+      #aiBody::-webkit-scrollbar {
+        width: 10px;
+      }
+      #aiBody::-webkit-scrollbar-thumb {
+        background: var(--scroll-thumb);
+        border-radius: 6px;
+        border: 3px solid transparent;
+        background-clip: padding-box;
+      }
+      #aiBody.loading {
+        color: var(--label-2);
+        display: flex;
+        align-items: center;
+        gap: 9px;
+      }
+      #aiBody.loading::before {
+        content: "";
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        border: 2px solid var(--spinner-track);
+        border-top-color: var(--accent);
+        animation: spin 0.8s linear infinite;
+        flex: 0 0 auto;
+      }
+      #aiBody.error {
+        color: var(--danger);
+      }
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          transition: none !important;
+          animation: none !important;
+        }
+      }
+
+      /* 降低透明度 / 增强对比：退回不透明面板与更清晰的描边 */
+      @media (prefers-reduced-transparency: reduce) {
+        #tools,
+        #bar,
+        #status,
+        #aiPanel {
+          background: var(--glass-solid);
+          backdrop-filter: none;
+          -webkit-backdrop-filter: none;
+        }
+      }
+      @media (prefers-contrast: more) {
+        :root {
+          --glass-border: var(--glass-border-strong);
+          --label-2: var(--label);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="c"></canvas>
+    <!-- 默认就显示（页面加载时画布还是占位底图）：窗口首次 show() 时呈现的是这层纯色，
+         而不是占位底图/上一张截图；载入真实截图后再由 clip.ts 撤掉。 -->
+    <div id="veil"></div>
+
+    <div id="tools" role="toolbar" aria-label="标注工具">
+      <div class="grp">
+        <button data-tool="select" class="on" aria-pressed="true" data-tip="选择 / 移动 / 缩放 (V)" aria-label="选择">
+          <svg viewBox="0 0 24 24"><path d="M5 3l14 7-6.2 1.8L10 19z" /></svg>
+        </button>
+        <button data-tool="rect" aria-pressed="false" data-tip="矩形 (R)" aria-label="矩形">
+          <svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2" /></svg>
+        </button>
+        <button data-tool="arrow" aria-pressed="false" data-tip="箭头 (A)" aria-label="箭头">
+          <svg viewBox="0 0 24 24"><path d="M5 19L19 5" /><path d="M13 5h6v6" /></svg>
+        </button>
+        <button data-tool="pen" aria-pressed="false" data-tip="画笔 (P)" aria-label="画笔">
+          <svg viewBox="0 0 24 24"><path d="M4 20l4-1 10-10-3-3L5 16z" /><path d="M13 6l3 3" /></svg>
+        </button>
+        <button data-tool="text" aria-pressed="false" data-tip="文字 (T)" aria-label="文字">
+          <svg viewBox="0 0 24 24"><path d="M6 6h12" /><path d="M12 6v12" /></svg>
+        </button>
+        <button data-tool="highlight" aria-pressed="false" data-tip="高亮 (H)" aria-label="高亮">
+          <svg viewBox="0 0 24 24"><path d="M4 19h16" /><path d="M8 15l7-7 3 3-7 7z" /></svg>
+        </button>
+      </div>
+      <div class="sep"></div>
+      <div class="grp colors" aria-label="颜色">
+        <button data-color="#ff3b30" style="background:#ff3b30" class="on" aria-pressed="true" aria-label="红色"></button>
+        <button data-color="#ffd60a" style="background:#ffd60a" aria-pressed="false" aria-label="黄色"></button>
+        <button data-color="#30d158" style="background:#30d158" aria-pressed="false" aria-label="绿色"></button>
+        <button data-color="#0a84ff" style="background:#0a84ff" aria-pressed="false" aria-label="蓝色"></button>
+        <button data-color="#ffffff" style="background:#ffffff" aria-pressed="false" aria-label="白色"></button>
+        <button data-color="#111111" style="background:#111111" aria-pressed="false" aria-label="黑色"></button>
+      </div>
+      <div class="grp">
+        <input id="widthRange" type="range" min="1" max="12" value="3" title="粗细" aria-label="线条粗细" />
+      </div>
+      <div class="sep"></div>
+      <div class="grp">
+        <button id="undo" data-tip="撤销 (Ctrl+Z)" aria-label="撤销">
+          <svg viewBox="0 0 24 24"><path d="M9 7L4 12l5 5" /><path d="M4 12h9a5 5 0 015 5v1" /></svg>
+        </button>
+        <button id="redo" data-tip="重做 (Ctrl+Y)" aria-label="重做">
+          <svg viewBox="0 0 24 24"><path d="M15 7l5 5-5 5" /><path d="M20 12h-9a5 5 0 00-5 5v1" /></svg>
+        </button>
+      </div>
+    </div>
+
+    <div id="bar" role="toolbar" aria-label="操作">
+      <button data-act="copy" class="primary" aria-label="复制图片">
+        <svg viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 012-2h8" /></svg>
+        复制图片
+      </button>
+      <button data-act="extract" aria-label="提取文字">
+        <svg viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 012-2h2M16 4h2a2 2 0 012 2v2M20 16v2a2 2 0 01-2 2h-2M8 20H6a2 2 0 01-2-2v-2" /><path d="M8 9h8M8 12h8M8 15h5" /></svg>
+        提取文字
+      </button>
+      <button data-act="ai" aria-label="AI 识图">
+        <svg viewBox="0 0 24 24"><path d="M12 3l1.6 3.9L17.5 8.5l-3.9 1.6L12 14l-1.6-3.9L6.5 8.5l3.9-1.6z" /><path d="M18 14l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z" /></svg>
+        AI 识图
+      </button>
+      <button data-act="save" aria-label="保存">
+        <svg viewBox="0 0 24 24"><path d="M5 4h11l3 3v13H5z" /><path d="M8 4v5h7V4" /><path d="M8 20v-6h8v6" /></svg>
+        保存
+      </button>
+      <div class="vsep"></div>
+      <button data-act="cancel" class="ghost danger" aria-label="取消">
+        <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg>
+        取消
+      </button>
+    </div>
+
+    <input id="textInput" type="text" />
+    <div id="aiPanel">
+      <div class="ai-head">
+        <span class="ai-title"><span class="ai-badge">AI</span> 回答</span>
+        <div class="ai-actions">
+          <button id="aiCopy">复制</button>
+          <button id="aiClose">关闭</button>
+        </div>
+      </div>
+      <div id="aiBody"></div>
+    </div>
+    <div id="status"></div>
+    <script type="module" src="/src/clip.ts"></script>
+  </body>
+</html>
