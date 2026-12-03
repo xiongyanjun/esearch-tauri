@@ -49,6 +49,14 @@ scripts\build-app.bat
 
 产物：`src-tauri\target\debug\esearch-tauri.exe`。
 
+构建 Release 安装包（NSIS）：
+
+```powershell
+scripts\build-release.bat --bundles nsis
+```
+
+产物：`src-tauri\target\release\esearch-tauri.exe` 与 `src-tauri\target\release\bundle\nsis\` 下的安装程序。
+
 `scripts\build-win.bat` 用于在 MSVC 环境下直接执行 `cargo`（例如 `scripts\build-win.bat check`）。两个脚本都会通过 `vswhere` 自动定位 Visual Studio 并调用 `vcvars64.bat`，避免 Git Bash 自带的 `link.exe` 覆盖 MSVC 链接器。
 
 ## 项目结构
