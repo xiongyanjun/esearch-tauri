@@ -15,5 +15,12 @@ call "%VCROOT%\VC\Auxiliary\Build\vcvars64.bat" >nul 2>nul
 if errorlevel 1 exit /b 1
 
 set "PATH=%USERPROFILE%\.cargo\bin;%PATH%"
+
+REM Keep temp on the same drive as the project: NSIS bundling uses rename() and
+REM fails with "os error 17" when TEMP is on another drive (e.g. C: temp, D: repo).
+set "TMP=%~dp0..\src-tauri\target\tmp"
+set "TEMP=%TMP%"
+if not exist "%TMP%" mkdir "%TMP%"
+
 cd /d "%~dp0.."
 npx tauri build %*
