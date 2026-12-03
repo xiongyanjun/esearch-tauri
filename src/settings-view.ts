@@ -89,6 +89,39 @@ export function initSettingsView(opts: { onClose: () => void }): SettingsView {
   // 其它视图/覆盖窗改了主题也同步
   listen<Theme>("theme-changed", (e) => markTheme(e.payload)).catch(() => {});
 
+  // ---------- 开机自启 ----------
+  const autostartToggle = document.getElementById("autostart-toggle") as HTMLButtonElement;
+  let autostartBusy = false;
+
+  async function refreshAutostart() {
+    try {
+      const enabled = await invoke<boolean>("get_autostart");
+      autostartToggle.setAttribute("aria-checked", String(enabled));
+    } catch (e) {
+      setStatus(`读取开机自启失败：${e}`, "err");
+    }
+  }
+
+  autostartToggle.addEventListener("click", async () => {
+    if (autostartBusy) return;
+    const next = autostartToggle.getAttribute("aria-checked") !== "true";
+    autostartBusy = true;
+    autostartToggle.disabled = true;
+    try {
+      const enabled = await invoke<boolean>("set_autostart", { enabled: next });
+      autostartToggle.setAttribute("aria-checked", String(enabled));
+      setStatus(enabled ? "已开启开机自启" : "已关闭开机自启", "ok");
+    } catch (e) {
+      setStatus(`设置开机自启失败：${e}`, "err");
+      await refreshAutostart();
+    } finally {
+      autostartBusy = false;
+      autostartToggle.disabled = false;
+    }
+  });
+
+  void refreshAutostart();
+
   // ---------- 全局快捷键 ----------
   const hkDisplay = document.getElementById("hotkey-display") as HTMLElement;
   const hkRecordBtn = document.getElementById("btn-hotkey-record") as HTMLButtonElement;
@@ -267,6 +300,7 @@ export function initSettingsView(opts: { onClose: () => void }): SettingsView {
     },
     onShow: () => {
       void refreshHotkeyDisplay();
+      void refreshAutostart();
     },
   };
 }

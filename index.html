@@ -22,12 +22,7 @@
          控制栏在「控制栏」与「识别结果」两个视图里共用（功能与样式完全一致），设置视图使用自己的标题头。 -->
     <header id="titlebar" data-tauri-drag-region="deep">
         <div class="tb-brand">
-          <span class="app-mark" aria-hidden="true">
-            <svg viewBox="0 0 24 24">
-              <rect x="2" y="2" width="20" height="20" rx="6" fill="currentColor" />
-              <path d="M7.5 9.5V8a.5.5 0 01.5-.5h1.5M14.5 7.5H16a.5.5 0 01.5.5v1.5M16.5 14.5V16a.5.5 0 01-.5.5h-1.5M9.5 16.5H8a.5.5 0 01-.5-.5v-1.5" />
-            </svg>
-          </span>
+          <img id="app-mark" class="app-mark" alt="" draggable="false" />
           <span id="tb-name" class="tb-name">eSearch</span>
         </div>
         <div class="tb-actions">
@@ -109,6 +104,19 @@
               <button type="button" data-theme-choice="light" role="radio" aria-checked="false">浅色</button>
               <button type="button" data-theme-choice="dark" role="radio" aria-checked="false">深色</button>
             </div>
+          </div>
+        </section>
+
+        <section class="setting-group">
+          <h3>启动</h3>
+          <div class="setting-row">
+            <div class="setting-copy">
+              <span class="setting-label">开机自启</span>
+              <span class="setting-desc">登录系统后自动启动 eSearch；默认开启。</span>
+            </div>
+            <button id="autostart-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-label="开机自启">
+              <span class="switch-knob" aria-hidden="true"></span>
+            </button>
           </div>
         </section>
 

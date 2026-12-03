@@ -7,8 +7,12 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { accelToDisplay, paintTheme, THEME_KEY, type Theme } from "./shared";
 import { initResultView } from "./result-view";
 import { initSettingsView } from "./settings-view";
+// 与窗口 / 托盘共用同一张源图标（src-tauri/icons），避免控制栏再手绘一个。
+import appIconUrl from "../src-tauri/icons/128x128@2x.png";
 
 const appWindow = getCurrentWindow();
+
+(document.getElementById("app-mark") as HTMLImageElement).src = appIconUrl;
 
 // ---------- 视图管理 ----------
 type View = "bar" | "result" | "settings";

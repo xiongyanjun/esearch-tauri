@@ -25,6 +25,11 @@ pub fn run() {
         )
         // 剪贴板（替代 Electron clipboard）
         .plugin(tauri_plugin_clipboard_manager::init())
+        // 开机自启（默认开启，设置页可关闭）
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
         // 框选覆盖窗的整屏截图缓存 + 当前全局热键
         .manage(commands::ClipState::default())
         .manage(commands::HotkeyState::default())
@@ -32,6 +37,14 @@ pub fn run() {
         .manage(commands::OcrResultState::default())
         // 常驻系统托盘（任务栏通知区）
         .setup(|app| {
+            // 统一图标来源：控制栏、主窗口（任务栏）和托盘都使用同一张应用图标。
+            let app_icon = tauri::image::Image::from_bytes(include_bytes!("../icons/128x128@2x.png"))
+                .expect("failed to load app icon");
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.set_icon(app_icon.clone());
+            }
+            commands::init_autostart(app.handle());
+
             // 初始化全局热键：先同步填好 UI 展示值，再在后台线程注册
             //（注册会阻塞等待主线程，必须在 worker 上跑，避免死锁）。
             let initial = commands::read_saved_accel(app.handle());
@@ -91,9 +104,7 @@ pub fn run() {
                         });
                     }
                 });
-            if let Some(icon) = app.default_window_icon() {
-                tray = tray.icon(icon.clone());
-            }
+            tray = tray.icon(app_icon);
             tray.build(app)?;
 
             // 预建一个隐藏的整屏覆盖窗并常驻：之后每次框选只换图 + show，省掉新建 WebView2 的延迟。
@@ -133,6 +144,9 @@ pub fn run() {
             // 外观（跟随系统 / 浅色 / 深色，多视图同步）
             commands::get_theme,
             commands::set_theme,
+            // 开机自启（默认开启，设置页可切换）
+            commands::get_autostart,
+            commands::set_autostart,
             // 主窗视图尺寸（控制栏 / 识别结果 / 设置）
             commands::resize_main,
             // 识别结果（提取文字后主窗切到结果视图：图片 + 文字）

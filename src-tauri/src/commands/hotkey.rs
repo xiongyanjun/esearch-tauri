@@ -4,13 +4,12 @@
 //! `run_on_main_thread` 并阻塞等待主线程 —— 所以**只能在 worker 线程调用**
 //! （async 命令 / `async_runtime::spawn`），否则在主线程上会自等死锁
 //! （与 `start_clip` 同类问题）。
-use std::fs;
-use std::path::PathBuf;
 use std::sync::Mutex;
 
-use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
+
+use super::settings::{read_settings, write_settings};
 
 /// 默认快捷键（跨平台写法；Windows 上即 Ctrl+Alt+A）。
 pub const DEFAULT_HOTKEY: &str = "CommandOrControl+Alt+A";
@@ -24,39 +23,8 @@ pub struct HotkeyState {
     pub accel: Mutex<String>,
 }
 
-/// `settings.json` 的内容。字段都可缺省，读写时用“读-改-写”保留彼此。
-#[derive(Serialize, Deserialize, Default)]
-struct Settings {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    hotkey: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    theme: Option<String>,
-}
-
-fn settings_path(app: &AppHandle) -> Option<PathBuf> {
-    app.path().app_config_dir().ok().map(|d| d.join("settings.json"))
-}
-
-fn read_settings(app: &AppHandle) -> Settings {
-    settings_path(app)
-        .and_then(|p| fs::read_to_string(p).ok())
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default()
-}
-
-fn write_settings(app: &AppHandle, s: &Settings) -> Result<(), String> {
-    let path = settings_path(app).ok_or("无法定位配置目录")?;
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    let json = serde_json::to_string_pretty(s).map_err(|e| e.to_string())?;
-    fs::write(path, json).map_err(|e| e.to_string())
-}
-
 fn read_saved(app: &AppHandle) -> Option<String> {
-    read_settings(app)
-        .hotkey
-        .filter(|h| !h.trim().is_empty())
+    read_settings(app).hotkey.filter(|h| !h.trim().is_empty())
 }
 
 fn write_saved(app: &AppHandle, accel: &str) -> Result<(), String> {
