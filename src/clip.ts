@@ -5,6 +5,10 @@ import { listen } from "@tauri-apps/api/event";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { getRunner, ocrLines, setOcrProgress } from "./ocr";
 import { resolveTheme, THEME_KEY } from "./shared";
+import { applyI18n, initLangSync, t } from "./i18n";
+
+applyI18n();
+initLangSync();
 
 type Rect = { x: number; y: number; w: number; h: number };
 type Pt = { x: number; y: number };
@@ -721,7 +725,7 @@ async function doCopy() {
   if (busy) return;
   busy = true;
   try {
-    status("已复制到剪贴板");
+    status(t("copiedClipboard"));
     if (annotations.length === 0) {
       await invoke("clip_region_to_clipboard", { ...physRect() });
     } else {
@@ -730,7 +734,7 @@ async function doCopy() {
     }
     closeOverlay();
   } catch (e) {
-    status(`复制失败: ${e}`, 3000);
+    status(t("copyFailed", { err: e }), 3000);
     busy = false;
   }
 }
@@ -762,7 +766,7 @@ async function doAiImage() {
   busy = true;
   aiAnswer = "";
   aiBody.className = "loading";
-  aiBody.textContent = "正在让大模型识别图片…";
+  aiBody.textContent = t("aiLoading");
   aiPanel.style.display = "flex";
   positionAiPanel();
   try {
@@ -771,6 +775,7 @@ async function doAiImage() {
     const answer = await invoke<string>("llm_chat_image", {
       imageB64: bytesToBase64(bytes),
       prompt: "",
+      lang: document.documentElement.lang,
     });
     aiAnswer = answer;
     aiBody.className = "";
@@ -778,7 +783,7 @@ async function doAiImage() {
   } catch (e) {
     aiAnswer = "";
     aiBody.className = "error";
-    aiBody.textContent = `识别失败: ${e}`;
+    aiBody.textContent = t("aiFailed", { err: e });
   }
   positionAiPanel();
   busy = false;
@@ -797,7 +802,7 @@ function bytesToBase64(bytes: number[]): string {
 aiCopy.addEventListener("click", async () => {
   if (!aiAnswer) return;
   await writeText(aiAnswer);
-  status("已复制 AI 回答", 1500);
+  status(t("copiedAnswer"), 1500);
 });
 aiClose.addEventListener("click", hideAiPanel);
 
@@ -805,15 +810,15 @@ async function doExtract() {
   if (busy) return;
   busy = true;
   try {
-    status("检测文字区域…", 0);
+    status(t("detectingText"), 0);
     // OCR 逐行识别时实时反馈进度（det → rec k/N），避免误以为卡死。
     setOcrProgress((phase, cur, total) => {
-      if (phase === "det") status("检测文字区域…", 0);
-      else status(`识别中 ${cur}/${total}`, 0);
+      if (phase === "det") status(t("detectingText"), 0);
+      else status(t("ocrProgress", { cur, total }), 0);
     });
     const lines = await ocrLines(bgRegionCanvas());
     if (!lines.length) {
-      status("未识别到文字", 2500);
+      status(t("noText"), 2500);
       return;
     }
     // 识别完不再停留在全屏覆盖窗里：把框选图片（含标注）、文字和逐行包围盒交给主窗，
@@ -834,7 +839,7 @@ async function doExtract() {
     });
     closeOverlay();
   } catch (e) {
-    status(`提取文字失败: ${e}`, 3000);
+    status(t("extractFailed", { err: e }), 3000);
   } finally {
     setOcrProgress(null);
     busy = false;
@@ -847,9 +852,9 @@ async function doSave() {
   try {
     const bytes = await canvasBytes(exportCanvas());
     const path = await invoke<string>("save_png_default", { bytes });
-    status(`已保存: ${path}`, 3000);
+    status(t("saved", { path }), 3000);
   } catch (e) {
-    status(`保存失败: ${e}`, 3000);
+    status(t("saveFailed", { err: e }), 3000);
   }
   busy = false;
 }
@@ -912,10 +917,10 @@ function testPattern(): string {
   g.fillRect(0, 0, 1280, 800);
   g.fillStyle = "rgba(255,255,255,0.85)";
   g.font = "28px system-ui, sans-serif";
-  g.fillText("eSearch · Tauri 覆盖层（预览底图）", 60, 90);
+  g.fillText("eSearch · Tauri overlay (placeholder)", 60, 90);
   g.font = "18px system-ui, sans-serif";
   g.fillStyle = "rgba(255,255,255,0.55)";
-  g.fillText("拖拽框选；选中区域后可在此标注", 60, 130);
+  g.fillText(t("placeholderHint"), 60, 130);
   for (let i = 0; i < 6; i++) {
     g.fillStyle = `rgba(10, 132, 255, ${0.08 + (i % 3) * 0.05})`;
     g.fillRect(80 + i * 180, 260 + (i % 3) * 120, 150, 90);
@@ -1101,11 +1106,11 @@ function prewarmOcr() {
   ocrPrewarmed = true;
   setTimeout(async () => {
     try {
-      status("后台加载 OCR 模型…", 0);
+      status(t("ocrLoading"), 0);
       await getRunner();
-      status("OCR 已就绪", 3000);
+      status(t("ocrReady"), 3000);
     } catch (e) {
-      status(`OCR 预加载失败: ${e}`, 3000);
+      status(t("ocrLoadFailed", { err: e }), 3000);
     }
   }, 200);
 }

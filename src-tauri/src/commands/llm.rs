@@ -175,6 +175,8 @@ pub async fn llm_chat_image(
     app: AppHandle,
     image_b64: String,
     prompt: String,
+    // 界面语言：内置默认识图提示词按它选择中 / 英文。
+    lang: String,
 ) -> Result<String, String> {
     if image_b64.trim().is_empty() {
         return Err("图片为空".into());
@@ -184,14 +186,18 @@ pub async fn llm_chat_image(
     if let Some(sys) = system_message(&cfg) {
         messages.push(sys);
     }
-    // 优先用调用方传入的提示词；否则用配置里的「识图提示词」；都没有则用内置默认。
+    // 优先用调用方传入的提示词；否则用配置里的「识图提示词」；都没有则按界面语言用内置默认。
     let prompt = if !prompt.trim().is_empty() {
         prompt
     } else if !cfg.image_prompt.trim().is_empty() {
         cfg.image_prompt.clone()
     } else {
-        "请识别这张截图：先完整提取其中的文字（保持原有顺序与分行），再简要说明画面内容。"
-            .to_string()
+        match lang.as_str() {
+            "en" => "Read this screenshot: extract all text in it (keep order and line breaks), then briefly describe the content."
+            .to_string(),
+            _ => "请识别这张截图：先完整提取其中的文字（保持原有顺序与分行），再简要说明画面内容。"
+                .to_string(),
+        }
     };
     let data_url = format!("data:image/png;base64,{image_b64}");
     messages.push(serde_json::json!({

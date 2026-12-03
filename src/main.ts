@@ -5,6 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { accelToDisplay, paintTheme, THEME_KEY, type Theme } from "./shared";
+import { applyI18n, currentLang, initLangSync, t } from "./i18n";
 import { initResultView } from "./result-view";
 import { initSettingsView } from "./settings-view";
 // 与窗口 / 托盘共用同一张源图标（src-tauri/icons），避免控制栏再手绘一个。
@@ -13,6 +14,8 @@ import appIconUrl from "../src-tauri/icons/128x128@2x.png";
 const appWindow = getCurrentWindow();
 
 (document.getElementById("app-mark") as HTMLImageElement).src = appIconUrl;
+applyI18n();
+initLangSync();
 
 // ---------- 视图管理 ----------
 type View = "bar" | "result" | "settings";
@@ -35,7 +38,7 @@ async function switchView(view: View) {
   try {
     await invoke("resize_main", { view });
   } catch (e) {
-    toast(`切换视图失败：${e}`, "error");
+    toast(t("viewSwitchFailed", { err: e }), "error");
   }
   if (view === "result") resultView.onShow();
   if (view === "settings") settingsView.onShow();
@@ -125,7 +128,7 @@ btnClip.addEventListener("click", async () => {
   try {
     await invoke("start_clip");
   } catch (e) {
-    toast(`无法开始截图：${e}`, "error");
+    toast(t("captureFailed", { err: e }), "error");
   } finally {
     btnClip.disabled = false;
   }
@@ -133,9 +136,9 @@ btnClip.addEventListener("click", async () => {
 
 // 按钮 tooltip 显示当前全局热键（在设置里修改后由 Rust 广播 hotkey-changed）
 function setHotkeyLabel(accel: string) {
-  const text = accelToDisplay(accel || "（未设置）");
-  btnClip.title = `截图（${text}）`;
-  btnClip.setAttribute("aria-label", `截图（${text}）`);
+  const text = accelToDisplay(accel || t("hotkeyNotSet"));
+  btnClip.title = t("captureTooltip", { accel: text });
+  btnClip.setAttribute("aria-label", t("captureTooltip", { accel: text }));
 }
 
 invoke<string>("get_hotkey")

@@ -2,6 +2,9 @@
 // 右侧识别文字可选中 / 右键复制 / 右键用选中文字问 AI。
 import { invoke } from "@tauri-apps/api/core";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { applyI18n, t } from "./i18n";
+
+applyI18n();
 
 type OcrLine = { text: string; x: number; y: number; w: number; h: number };
 type Payload = { image: string; text: string; lines: OcrLine[] };
@@ -37,7 +40,9 @@ export function initResultView(): ResultView {
   // ---------- 数据 ----------
   function setCount() {
     const n = currentLines.length || (currentText ? currentText.split("\n").length : 0);
-    countEl.textContent = currentText ? `${n} 行 · ${currentText.length} 字` : "未识别到文字";
+    countEl.textContent = currentText
+      ? t("resultLines", { n, chars: currentText.length })
+      : t("noText");
   }
 
   function flashCount(msg: string) {
@@ -60,7 +65,7 @@ export function initResultView(): ResultView {
         if (img.complete) scheduleLayout();
       }
     } catch (e) {
-      countEl.textContent = "读取失败";
+      countEl.textContent = t("readFailed");
       textEl.textContent = String(e);
     }
   }
@@ -144,13 +149,13 @@ export function initResultView(): ResultView {
     return parts.join("\n");
   }
 
-  async function copyWithStatus(t: string) {
-    if (!t) return;
+  async function copyWithStatus(text: string) {
+    if (!text) return;
     try {
-      await writeText(t);
-      flashCount(`已复制 ${t.replace(/\s/g, "").length} 字`);
+      await writeText(text);
+      flashCount(t("copiedChars", { n: text.replace(/\s/g, "").length }));
     } catch {
-      flashCount("复制失败");
+      flashCount(t("copyFailedShort"));
     }
   }
 
@@ -217,13 +222,13 @@ export function initResultView(): ResultView {
   async function askAi(input: string) {
     if (!input) return;
     answerBox.hidden = false;
-    answerText.textContent = "正在请求大模型…";
+    answerText.textContent = t("aiAsking");
     aiBtn.disabled = true;
     try {
       const answer = await invoke<string>("llm_chat", { userText: input });
       answerText.textContent = answer;
     } catch (e) {
-      answerText.textContent = `请求失败: ${e}`;
+      answerText.textContent = t("aiRequestFailed", { err: e });
     } finally {
       aiBtn.disabled = false;
     }

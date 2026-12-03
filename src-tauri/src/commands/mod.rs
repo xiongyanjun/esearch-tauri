@@ -16,3 +16,4 @@ pub use hotkey::*;
 pub use llm::*;
 pub use main_window::*;
 pub use result_window::*;
+pub use settings::*;

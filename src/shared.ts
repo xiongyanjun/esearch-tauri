@@ -71,3 +71,15 @@ export type LlmConfig = {
   system_prompt: string;
   image_prompt: string;
 };
+
+/** 内置默认提示词（用户在设置里留空时使用；随界面语言切换）。 */
+export const DEFAULT_PROMPTS: Record<"zh" | "en", { system: string; image: string }> = {
+  zh: {
+    system: "你是一名中文助手。根据用户发送的文本判断是翻译、解释还是回答；使用纯文本回答，不要展开无关话题。英文优先翻译。",
+    image: "识别并描述这张图片中的文字与内容，用中文简洁回答。",
+  },
+  en: {
+    system: "You are a helpful assistant. Translate, explain, or answer the user's text as needed; answer in plain text without digressions. Prefer English translations.",
+    image: "Read and describe the text and content in this image; answer concisely in English.",
+  },
+};

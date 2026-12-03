@@ -4,7 +4,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 /// `settings.json` 的内容。字段都可缺省，读写时用“读-改-写”保留彼此。
 #[derive(Serialize, Deserialize, Default)]
@@ -16,6 +16,9 @@ pub struct Settings {
     /// 开机自启。缺省按开启处理（兼容没有该字段的旧配置）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub autostart: Option<bool>,
+    /// 界面语言（"zh" / "en"）。缺省中文。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
 }
 
 fn settings_path(app: &AppHandle) -> Option<PathBuf> {
@@ -30,6 +33,33 @@ pub fn read_settings(app: &AppHandle) -> Settings {
         .and_then(|p| fs::read_to_string(p).ok())
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default()
+}
+
+/// 读取已保存的界面语言（`zh` / `en`），缺省中文。
+pub fn read_saved_lang(app: &AppHandle) -> String {
+    match read_settings(app).lang.as_deref() {
+        Some(l @ ("zh" | "en")) => l.to_string(),
+        _ => "zh".to_string(),
+    }
+}
+
+/// 读取当前界面语言（供两个窗口启动时回填）。
+#[tauri::command]
+pub fn get_lang(app: AppHandle) -> String {
+    read_saved_lang(&app)
+}
+
+/// 保存界面语言并广播 `lang-changed`：主窗与覆盖窗同时切换。
+#[tauri::command]
+pub fn set_lang(app: AppHandle, lang: String) -> Result<String, String> {
+    if !matches!(lang.as_str(), "zh" | "en") {
+        return Err(format!("无效的语言: {lang}"));
+    }
+    let mut s = read_settings(&app);
+    s.lang = Some(lang.clone());
+    write_settings(&app, &s)?;
+    let _ = app.emit("lang-changed", &lang);
+    Ok(lang)
 }
 
 pub fn write_settings(app: &AppHandle, s: &Settings) -> Result<(), String> {

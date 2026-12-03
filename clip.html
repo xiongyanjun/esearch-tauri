@@ -511,6 +511,18 @@
         }
       }
     </style>
+    <script>
+      // 与主窗共用语言缓存，首帧前选好，避免覆盖窗先闪中文。
+      (function () {
+        try {
+          var saved = localStorage.getItem("esearch.lang") || "auto";
+          var sysEn = matchMedia("(prefers-language: en)").matches;
+          document.documentElement.lang =
+            saved === "zh" || saved === "en" ? saved : sysEn ? "en" : "zh";
+        } catch (e) {}
+      })();
+    </script>
+    <script src="/i18n.js"></script>
   </head>
   <body>
     <canvas id="c"></canvas>
@@ -518,81 +530,81 @@
          而不是占位底图/上一张截图；载入真实截图后再由 clip.ts 撤掉。 -->
     <div id="veil"></div>
 
-    <div id="tools" role="toolbar" aria-label="标注工具">
+    <div id="tools" role="toolbar" aria-label="标注工具" data-i18n-aria="toolBar">
       <div class="grp">
-        <button data-tool="select" class="on" aria-pressed="true" data-tip="选择 / 移动 / 缩放 (V)" aria-label="选择">
+        <button data-tool="select" class="on" aria-pressed="true" data-tip="选择 / 移动 / 缩放 (V)" aria-label="选择" data-i18n-tip="toolSelect" data-i18n-aria="toolSelect">
           <svg viewBox="0 0 24 24"><path d="M5 3l14 7-6.2 1.8L10 19z" /></svg>
         </button>
-        <button data-tool="rect" aria-pressed="false" data-tip="矩形 (R)" aria-label="矩形">
+        <button data-tool="rect" aria-pressed="false" data-tip="矩形 (R)" aria-label="矩形" data-i18n-tip="toolRect" data-i18n-aria="toolRect">
           <svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2" /></svg>
         </button>
-        <button data-tool="arrow" aria-pressed="false" data-tip="箭头 (A)" aria-label="箭头">
+        <button data-tool="arrow" aria-pressed="false" data-tip="箭头 (A)" aria-label="箭头" data-i18n-tip="toolArrow" data-i18n-aria="toolArrow">
           <svg viewBox="0 0 24 24"><path d="M5 19L19 5" /><path d="M13 5h6v6" /></svg>
         </button>
-        <button data-tool="pen" aria-pressed="false" data-tip="画笔 (P)" aria-label="画笔">
+        <button data-tool="pen" aria-pressed="false" data-tip="画笔 (P)" aria-label="画笔" data-i18n-tip="toolPen" data-i18n-aria="toolPen">
           <svg viewBox="0 0 24 24"><path d="M4 20l4-1 10-10-3-3L5 16z" /><path d="M13 6l3 3" /></svg>
         </button>
-        <button data-tool="text" aria-pressed="false" data-tip="文字 (T)" aria-label="文字">
+        <button data-tool="text" aria-pressed="false" data-tip="文字 (T)" aria-label="文字" data-i18n-tip="toolText" data-i18n-aria="toolText">
           <svg viewBox="0 0 24 24"><path d="M6 6h12" /><path d="M12 6v12" /></svg>
         </button>
-        <button data-tool="highlight" aria-pressed="false" data-tip="高亮 (H)" aria-label="高亮">
+        <button data-tool="highlight" aria-pressed="false" data-tip="高亮 (H)" aria-label="高亮" data-i18n-tip="toolHighlight" data-i18n-aria="toolHighlight">
           <svg viewBox="0 0 24 24"><path d="M4 19h16" /><path d="M8 15l7-7 3 3-7 7z" /></svg>
         </button>
       </div>
       <div class="sep"></div>
-      <div class="grp colors" aria-label="颜色">
-        <button data-color="#ff3b30" style="background:#ff3b30" class="on" aria-pressed="true" aria-label="红色"></button>
-        <button data-color="#ffd60a" style="background:#ffd60a" aria-pressed="false" aria-label="黄色"></button>
-        <button data-color="#30d158" style="background:#30d158" aria-pressed="false" aria-label="绿色"></button>
-        <button data-color="#0a84ff" style="background:#0a84ff" aria-pressed="false" aria-label="蓝色"></button>
-        <button data-color="#ffffff" style="background:#ffffff" aria-pressed="false" aria-label="白色"></button>
-        <button data-color="#111111" style="background:#111111" aria-pressed="false" aria-label="黑色"></button>
+      <div class="grp colors" aria-label="颜色" data-i18n-aria="colors">
+        <button data-color="#ff3b30" style="background:#ff3b30" class="on" aria-pressed="true" aria-label="红色" data-i18n-aria="colorRed"></button>
+        <button data-color="#ffd60a" style="background:#ffd60a" aria-pressed="false" aria-label="黄色" data-i18n-aria="colorYellow"></button>
+        <button data-color="#30d158" style="background:#30d158" aria-pressed="false" aria-label="绿色" data-i18n-aria="colorGreen"></button>
+        <button data-color="#0a84ff" style="background:#0a84ff" aria-pressed="false" aria-label="蓝色" data-i18n-aria="colorBlue"></button>
+        <button data-color="#ffffff" style="background:#ffffff" aria-pressed="false" aria-label="白色" data-i18n-aria="colorWhite"></button>
+        <button data-color="#111111" style="background:#111111" aria-pressed="false" aria-label="黑色" data-i18n-aria="colorBlack"></button>
       </div>
       <div class="grp">
-        <input id="widthRange" type="range" min="1" max="12" value="3" title="粗细" aria-label="线条粗细" />
+        <input id="widthRange" type="range" min="1" max="12" value="3" title="粗细" aria-label="线条粗细" data-i18n-title="thickness" data-i18n-aria="thickness" />
       </div>
       <div class="sep"></div>
       <div class="grp">
-        <button id="undo" data-tip="撤销 (Ctrl+Z)" aria-label="撤销">
+        <button id="undo" data-tip="撤销 (Ctrl+Z)" aria-label="撤销" data-i18n-tip="undo" data-i18n-aria="undo">
           <svg viewBox="0 0 24 24"><path d="M9 7L4 12l5 5" /><path d="M4 12h9a5 5 0 015 5v1" /></svg>
         </button>
-        <button id="redo" data-tip="重做 (Ctrl+Y)" aria-label="重做">
+        <button id="redo" data-tip="重做 (Ctrl+Y)" aria-label="重做" data-i18n-tip="redo" data-i18n-aria="redo">
           <svg viewBox="0 0 24 24"><path d="M15 7l5 5-5 5" /><path d="M20 12h-9a5 5 0 00-5 5v1" /></svg>
         </button>
       </div>
     </div>
 
-    <div id="bar" role="toolbar" aria-label="操作">
-      <button data-act="copy" class="primary" aria-label="复制图片">
+    <div id="bar" role="toolbar" aria-label="操作" data-i18n-aria="actions">
+      <button data-act="copy" class="primary" aria-label="复制图片" data-i18n-aria="copyImage">
         <svg viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 012-2h8" /></svg>
-        复制图片
+        <span data-i18n="copyImage">复制图片</span>
       </button>
-      <button data-act="extract" aria-label="提取文字">
+      <button data-act="extract" aria-label="提取文字" data-i18n-aria="extractText">
         <svg viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 012-2h2M16 4h2a2 2 0 012 2v2M20 16v2a2 2 0 01-2 2h-2M8 20H6a2 2 0 01-2-2v-2" /><path d="M8 9h8M8 12h8M8 15h5" /></svg>
-        提取文字
+        <span data-i18n="extractText">提取文字</span>
       </button>
-      <button data-act="ai" aria-label="AI 识图">
+      <button data-act="ai" aria-label="AI 识图" data-i18n-aria="aiVision">
         <svg viewBox="0 0 24 24"><path d="M12 3l1.6 3.9L17.5 8.5l-3.9 1.6L12 14l-1.6-3.9L6.5 8.5l3.9-1.6z" /><path d="M18 14l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z" /></svg>
-        AI 识图
+        <span data-i18n="aiVision">AI 识图</span>
       </button>
-      <button data-act="save" aria-label="保存">
+      <button data-act="save" aria-label="保存" data-i18n-aria="save">
         <svg viewBox="0 0 24 24"><path d="M5 4h11l3 3v13H5z" /><path d="M8 4v5h7V4" /><path d="M8 20v-6h8v6" /></svg>
-        保存
+        <span data-i18n="save">保存</span>
       </button>
       <div class="vsep"></div>
-      <button data-act="cancel" class="ghost danger" aria-label="取消">
+      <button data-act="cancel" class="ghost danger" aria-label="取消" data-i18n-aria="cancel">
         <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg>
-        取消
+        <span data-i18n="cancel">取消</span>
       </button>
     </div>
 
     <input id="textInput" type="text" />
     <div id="aiPanel">
       <div class="ai-head">
-        <span class="ai-title"><span class="ai-badge">AI</span> 回答</span>
+        <span class="ai-title"><span class="ai-badge">AI</span> <span data-i18n="answer">回答</span></span>
         <div class="ai-actions">
-          <button id="aiCopy">复制</button>
-          <button id="aiClose">关闭</button>
+          <button id="aiCopy" data-i18n="copy">复制</button>
+          <button id="aiClose" data-i18n="close">关闭</button>
         </div>
       </div>
       <div id="aiBody"></div>

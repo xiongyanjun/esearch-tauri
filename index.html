@@ -15,6 +15,19 @@
         } catch (e) {}
       })();
     </script>
+    <script>
+      // 首帧前按缓存选语言（跟随系统 / 中 / 英），避免先闪一屏中文。
+      (function () {
+        try {
+          var saved = localStorage.getItem("esearch.lang") || "auto";
+          var sysEn = matchMedia("(prefers-language: en)").matches;
+          document.documentElement.lang =
+            saved === "zh" || saved === "en" ? saved : sysEn ? "en" : "zh";
+          document.documentElement.dataset.lang = document.documentElement.lang;
+        } catch (e) {}
+      })();
+    </script>
+    <script src="/i18n.js"></script>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
@@ -26,24 +39,24 @@
           <span id="tb-name" class="tb-name">eSearch</span>
         </div>
         <div class="tb-actions">
-          <button id="btn-clip" class="tb-capture" title="截图" aria-label="截图">
+          <button id="btn-clip" class="tb-capture" data-i18n-title="captureTooltip" aria-label="截图">
             <svg viewBox="0 0 24 24">
               <path d="M4 8V6a2 2 0 012-2h2M16 4h2a2 2 0 012 2v2M20 16v2a2 2 0 01-2 2h-2M8 20H6a2 2 0 01-2-2v-2" />
               <circle cx="12" cy="12" r="2.4" />
             </svg>
-            <span>截图</span>
+            <span data-i18n="capture">截图</span>
           </button>
-          <button id="open-settings" class="tb-btn" aria-label="设置" title="设置 (Ctrl+,)">
+          <button id="open-settings" class="tb-btn" aria-label="设置" title="设置 (Ctrl+,)" data-i18n-title="settings">
             <svg viewBox="0 0 24 24">
               <circle cx="12" cy="12" r="3" />
               <path d="M19.4 15a1.7 1.7 0 00.3 1.9l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.9-.3 1.7 1.7 0 00-1 1.6V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.6 1.7 1.7 0 00-1.9.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.9 1.7 1.7 0 00-1.6-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.6-1.1 1.7 1.7 0 00-.3-1.9l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.9.3H9a1.7 1.7 0 001-1.6V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.6 1.7 1.7 0 001.9-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.9V9a1.7 1.7 0 001.6 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z" />
             </svg>
           </button>
           <span class="tb-divider" aria-hidden="true"></span>
-          <button id="win-min" class="tb-btn" aria-label="最小化" title="最小化">
+          <button id="win-min" class="tb-btn" aria-label="最小化" title="最小化" data-i18n-title="minimize">
             <svg viewBox="0 0 24 24"><path d="M5 12h14" /></svg>
           </button>
-          <button id="win-close" class="tb-btn tb-close" aria-label="关闭" title="关闭到托盘">
+          <button id="win-close" class="tb-btn tb-close" aria-label="关闭" title="关闭到托盘" data-i18n-title="closeTray">
             <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg>
           </button>
         </div>
@@ -64,17 +77,17 @@
 
         <section class="result-text" aria-label="识别出的文字">
           <div class="result-meta">
-            <span id="result-count" class="result-count">读取中…</span>
+            <span id="result-count" class="result-count" data-i18n="readFailed">读取中…</span>
             <span class="result-actions">
-              <button id="btn-ai" class="btn small">AI 提问</button>
-              <button id="btn-copy-text" class="btn primary small">复制文字</button>
+              <button id="btn-ai" class="btn small" data-i18n="askAi">AI 提问</button>
+              <button id="btn-copy-text" class="btn primary small" data-i18n="copyText">复制文字</button>
             </span>
           </div>
           <pre id="result-text" class="result-content" tabindex="0"></pre>
           <div id="result-answer" class="result-answer" hidden>
             <div class="result-answer-head">
-              <span>AI 回答</span>
-              <button id="btn-copy-answer" class="btn small">复制回答</button>
+              <span data-i18n="aiAnswer">AI 回答</span>
+              <button id="btn-copy-answer" class="btn small" data-i18n="copyAnswer">复制回答</button>
             </div>
             <pre id="result-answer-text" class="result-content"></pre>
           </div>
@@ -85,90 +98,105 @@
     <!-- 设置视图：外观 / 快捷键 / AI 服务，直接在主窗内展开。 -->
     <main id="view-settings" class="settings-page" hidden aria-labelledby="settings-title">
       <header class="sheet-head" data-tauri-drag-region="deep">
-        <h2 id="settings-title">设置</h2>
-        <button id="settings-close" class="icon-btn" aria-label="关闭设置" title="关闭 (Esc)">
+        <h2 id="settings-title" data-i18n="settings">设置</h2>
+        <button id="settings-close" class="icon-btn" aria-label="关闭设置" title="关闭 (Esc)" data-i18n-title="closeSettings">
           <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg>
         </button>
       </header>
 
       <div class="sheet-body">
         <section class="setting-group">
-          <h3>外观</h3>
+          <h3 data-i18n="appearance">外观</h3>
           <div class="setting-row">
             <div class="setting-copy">
-              <span class="setting-label">主题</span>
-              <span class="setting-desc">默认跟随系统，也可以手动固定。</span>
+              <span class="setting-label" data-i18n="theme">主题</span>
+              <span class="setting-desc" data-i18n="themeDesc">默认跟随系统，也可以手动固定。</span>
             </div>
-            <div class="segmented" role="radiogroup" aria-label="主题">
-              <button type="button" data-theme-choice="system" role="radio" aria-checked="true">系统</button>
-              <button type="button" data-theme-choice="light" role="radio" aria-checked="false">浅色</button>
-              <button type="button" data-theme-choice="dark" role="radio" aria-checked="false">深色</button>
+            <div class="segmented" role="radiogroup" aria-label="主题" data-i18n-aria="theme">
+              <button type="button" data-theme-choice="system" role="radio" aria-checked="true" data-i18n="themeSystem">系统</button>
+              <button type="button" data-theme-choice="light" role="radio" aria-checked="false" data-i18n="themeLight">浅色</button>
+              <button type="button" data-theme-choice="dark" role="radio" aria-checked="false" data-i18n="themeDark">深色</button>
             </div>
           </div>
         </section>
 
         <section class="setting-group">
-          <h3>启动</h3>
+          <h3 data-i18n="language">语言</h3>
           <div class="setting-row">
             <div class="setting-copy">
-              <span class="setting-label">开机自启</span>
-              <span class="setting-desc">登录系统后自动启动 eSearch；默认开启。</span>
+              <span class="setting-label" data-i18n="language">语言</span>
+              <span class="setting-desc" data-i18n="language">界面语言；跟随系统或手动选择。</span>
             </div>
-            <button id="autostart-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-label="开机自启">
+            <div class="segmented" role="radiogroup" aria-label="语言" data-i18n-aria="language">
+              <button type="button" data-lang-choice="auto" role="radio" aria-checked="true" data-i18n="langAuto" data-i18n-title="langAutoTitle">跟随系统</button>
+              <button type="button" data-lang-choice="zh" role="radio" aria-checked="false" data-i18n="langZh">中文</button>
+              <button type="button" data-lang-choice="en" role="radio" aria-checked="false" data-i18n="langEn">English</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="setting-group">
+          <h3 data-i18n="startup">启动</h3>
+          <div class="setting-row">
+            <div class="setting-copy">
+              <span class="setting-label" data-i18n="autostart">开机自启</span>
+              <span class="setting-desc" data-i18n="autostartDesc">登录系统后自动启动 eSearch；默认开启。</span>
+            </div>
+            <button id="autostart-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-label="开机自启" data-i18n-aria="autostart">
               <span class="switch-knob" aria-hidden="true"></span>
             </button>
           </div>
         </section>
 
         <section class="setting-group">
-          <h3>快捷键</h3>
+          <h3 data-i18n="shortcuts">快捷键</h3>
           <div class="setting-row">
             <div class="setting-copy">
-              <span class="setting-label">框选截图</span>
-              <span class="setting-desc" id="hotkey-hint">点按「修改…」后按下新组合键，需包含 Ctrl、Alt 或 Shift。</span>
+              <span class="setting-label" data-i18n="captureShortcut">框选截图</span>
+              <span class="setting-desc" id="hotkey-hint" data-i18n="hotkeyHint">点按「修改…」后按下新组合键，需包含 Ctrl、Alt 或 Shift。</span>
             </div>
-            <kbd id="hotkey-display" class="keycap hotkey-kbd">读取中…</kbd>
-            <button id="btn-hotkey-record" class="btn small">修改…</button>
+            <kbd id="hotkey-display" class="keycap hotkey-kbd" data-i18n="hotkeyNotSet">（未设置）</kbd>
+            <button id="btn-hotkey-record" class="btn small" data-i18n="edit">修改…</button>
           </div>
         </section>
 
         <section class="setting-group">
-          <h3>AI 服务</h3>
-          <p class="group-desc">用于「AI 识图」与文字提问，兼容 OpenAI 接口。</p>
+          <h3 data-i18n="aiService">AI 服务</h3>
+          <p class="group-desc" data-i18n="aiServiceDesc">用于「AI 识图」与文字提问，兼容 OpenAI 接口。</p>
           <label class="field">
-            <span>API 地址</span>
-            <input id="llm-base" type="text" placeholder="https://api.openai.com/v1" autocomplete="off" spellcheck="false" />
+            <span data-i18n="apiUrl">API 地址</span>
+            <input id="llm-base" type="text" placeholder="https://api.openai.com/v1" autocomplete="off" spellcheck="false" data-i18n-placeholder="apiUrlPlaceholder" />
           </label>
           <label class="field">
-            <span>API 密钥</span>
+            <span data-i18n="apiKey">API 密钥</span>
             <span class="field-row">
-              <input id="llm-key" type="password" placeholder="sk-…（本地服务可留空）" autocomplete="off" />
-              <button id="llm-key-toggle" class="field-btn" type="button" aria-label="显示密钥">显示</button>
+              <input id="llm-key" type="password" placeholder="sk-…（本地服务可留空）" autocomplete="off" data-i18n-placeholder="keyPlaceholder" />
+              <button id="llm-key-toggle" class="field-btn" type="button" aria-label="显示密钥" data-i18n-aria="showKeyAria">显示</button>
             </span>
           </label>
           <label class="field">
-            <span>模型</span>
-            <input id="llm-model" type="text" placeholder="如 gpt-4o-mini；识图需视觉模型" autocomplete="off" spellcheck="false" />
+            <span data-i18n="model">模型</span>
+            <input id="llm-model" type="text" placeholder="如 gpt-4o-mini；识图需视觉模型" autocomplete="off" spellcheck="false" data-i18n-placeholder="modelPlaceholder" />
           </label>
           <label class="field">
-            <span>系统提示词</span>
-            <textarea id="llm-system" rows="3" placeholder="用于文字提问的人设与要求；留空则使用默认。" spellcheck="false"></textarea>
+            <span data-i18n="systemPrompt">系统提示词</span>
+            <textarea id="llm-system" rows="3" placeholder="用于文字提问的人设与要求；留空则使用默认。" spellcheck="false" data-i18n-placeholder="promptPlaceholder"></textarea>
           </label>
-          <p class="note">仅保存在本机，密钥以明文写入 <code>llm.json</code>。改动会自动保存。</p>
+          <p class="note" data-i18n="keyNote">仅保存在本机，密钥以明文写入 <code>llm.json</code>。改动会自动保存。</p>
         </section>
       </div>
 
       <footer class="sheet-foot">
         <span id="settings-status" class="status" role="status" aria-live="polite"></span>
-        <button id="settings-done" class="btn primary">完成</button>
+        <button id="settings-done" class="btn primary" data-i18n="done">完成</button>
       </footer>
     </main>
 
     <!-- 图片 / 右侧文字共用的右键菜单 -->
     <div id="result-ctx" class="ctx-menu" hidden role="menu">
-      <button type="button" data-act="copy" role="menuitem">复制选中文字</button>
-      <button type="button" data-act="ask" role="menuitem">用选中文字问 AI</button>
-      <button type="button" data-act="copy-all" role="menuitem">复制全部文字</button>
+      <button type="button" data-act="copy" role="menuitem" data-i18n="copySelText">复制选中文字</button>
+      <button type="button" data-act="ask" role="menuitem" data-i18n="askSelText">用选中文字问 AI</button>
+      <button type="button" data-act="copy-all" role="menuitem" data-i18n="copyAllText">复制全部文字</button>
     </div>
 
     <script type="module" src="/src/main.ts"></script>

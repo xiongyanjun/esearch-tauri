@@ -147,6 +147,9 @@ pub fn run() {
             // 开机自启（默认开启，设置页可切换）
             commands::get_autostart,
             commands::set_autostart,
+            // 界面语言（中 / 英，设置页可切换）
+            commands::get_lang,
+            commands::set_lang,
             // 主窗视图尺寸（控制栏 / 识别结果 / 设置）
             commands::resize_main,
             // 识别结果（提取文字后主窗切到结果视图：图片 + 文字）

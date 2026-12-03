@@ -11,6 +11,7 @@ import {
   type LlmConfig,
   type Theme,
 } from "./shared";
+import { applyI18n, initLangSync, type Lang, t } from "./i18n";
 
 export type SettingsView = {
   /** 离开设置视图前调用：把 500ms 防抖里还没保存的 AI 配置立即写入。 */
@@ -53,18 +54,77 @@ export function initSettingsView(opts: { onClose: () => void }): SettingsView {
     }
   }
 
-  async function chooseTheme(t: Theme) {
-    markTheme(t);
+  async function chooseTheme(theme: Theme) {
+    markTheme(theme);
     try {
-      await invoke<string>("set_theme", { theme: t });
+      await invoke<string>("set_theme", { theme });
     } catch (e) {
-      setStatus(`主题保存失败：${e}`, "err");
+      setStatus(t("themeSaveFailed", { err: e }), "err");
     }
   }
 
   for (const b of themeBtns) {
     b.addEventListener("click", () => void chooseTheme(b.dataset.themeChoice as Theme));
   }
+
+  // ---------- 界面语言 ----------
+  const langBtns = Array.from(
+    document.querySelectorAll<HTMLButtonElement>("[data-lang-choice]"),
+  );
+  let langChoice: Lang = "zh";
+
+  function markLang(l: Lang) {
+    langChoice = l;
+    document.documentElement.lang = l;
+    document.documentElement.dataset.lang = l;
+    try {
+      localStorage.setItem("esearch.lang", l);
+    } catch {
+      /* ignore */
+    }
+    applyI18n();
+    for (const b of langBtns) {
+      b.setAttribute("aria-checked", String(b.dataset.langChoice === l));
+    }
+  }
+
+  for (const b of langBtns) {
+    b.addEventListener("click", () => {
+      const choice = b.dataset.langChoice as string;
+      // 「跟随系统」：跟随系统语言；界面只显示当前解析出的 zh / en。
+      const l = choice === "auto" ? (sysLang() === "en" ? "en" : "zh") : (choice as Lang);
+      if (l === langChoice) return;
+      markLang(l);
+      if (choice === "auto") {
+        // 跟随系统不写死语言；只刷新展示，Rust 侧仍按系统语言解析。
+        return;
+      }
+      void invoke<string>("set_lang", { lang: l }).catch((e) => {
+        setStatus(t("langSaveFailed", { err: e }), "err");
+        markLang(currentSavedLang());
+      });
+    });
+  }
+
+  function sysLang(): "zh" | "en" {
+    return window.matchMedia("(prefers-language: en)").matches ? "en" : "zh";
+  }
+
+  function currentSavedLang(): Lang {
+    const saved = document.documentElement.dataset.lang;
+    return saved === "en" ? "en" : "zh";
+  }
+
+  // 启动：内联脚本已按缓存选好语言，这里与 Rust 侧保存值对齐
+  invoke<Lang>("get_lang")
+    .then((saved) => {
+      if ((saved === "zh" || saved === "en") && saved !== currentSavedLang()) {
+        markLang(saved);
+      }
+    })
+    .catch(() => {});
+  listen<Lang>("lang-changed", (e) => markLang(e.payload)).catch(() => {});
+  initLangSync();
 
   // 启动：内联脚本已按缓存上色，这里再与 Rust 侧保存值对齐
   (() => {
@@ -98,7 +158,7 @@ export function initSettingsView(opts: { onClose: () => void }): SettingsView {
       const enabled = await invoke<boolean>("get_autostart");
       autostartToggle.setAttribute("aria-checked", String(enabled));
     } catch (e) {
-      setStatus(`读取开机自启失败：${e}`, "err");
+      setStatus(t("autostartReadFailed", { err: e }), "err");
     }
   }
 
@@ -110,9 +170,9 @@ export function initSettingsView(opts: { onClose: () => void }): SettingsView {
     try {
       const enabled = await invoke<boolean>("set_autostart", { enabled: next });
       autostartToggle.setAttribute("aria-checked", String(enabled));
-      setStatus(enabled ? "已开启开机自启" : "已关闭开机自启", "ok");
+      setStatus(enabled ? t("autostartOn") : t("autostartOff"), "ok");
     } catch (e) {
-      setStatus(`设置开机自启失败：${e}`, "err");
+      setStatus(t("autostartSetFailed", { err: e }), "err");
       await refreshAutostart();
     } finally {
       autostartBusy = false;
@@ -138,22 +198,22 @@ export function initSettingsView(opts: { onClose: () => void }): SettingsView {
       const hk = await invoke<string>("get_hotkey");
       setHotkeyLabels(hk);
     } catch (e) {
-      hkDisplay.textContent = `读取失败：${e}`;
+      hkDisplay.textContent = t("hotkeyReadFailed", { err: e });
     }
   }
 
   function startRecording() {
     if (recording) return;
     recording = true;
-    hkRecordBtn.textContent = "按键中…";
-    hkDisplay.textContent = "请按组合键";
+    hkRecordBtn.textContent = t("recording");
+    hkDisplay.textContent = t("pressCombo");
     hkDisplay.classList.add("recording");
-    hkHint.textContent = "按下新的组合键；Esc 取消。";
+    hkHint.textContent = t("pressHint");
   }
 
   function stopRecording() {
     recording = false;
-    hkRecordBtn.textContent = "修改…";
+    hkRecordBtn.textContent = t("edit");
     hkDisplay.classList.remove("recording");
   }
 
@@ -168,7 +228,7 @@ export function initSettingsView(opts: { onClose: () => void }): SettingsView {
     if (e.key === "Escape") {
       stopRecording();
       await refreshHotkeyDisplay();
-      hkHint.textContent = "已取消。点按「修改…」后按下新组合键，需包含 Ctrl、Alt 或 Shift。";
+      hkHint.textContent = t("cancelHint");
       return;
     }
     if (MODIFIER_CODES.has(e.code)) return; // 只按了修饰键，继续等主键
@@ -181,19 +241,19 @@ export function initSettingsView(opts: { onClose: () => void }): SettingsView {
     if (e.altKey) mods.push("Alt");
     if (e.shiftKey) mods.push("Shift");
     if (mods.length === 0) {
-      hkHint.textContent = "快捷键需至少包含 Ctrl、Alt 或 Shift 之一，请重新按。";
+      hkHint.textContent = t("needsModifier");
       return;
     }
 
     const accel = [...mods, token].join("+");
     stopRecording();
-    hkDisplay.textContent = "保存中…";
+    hkDisplay.textContent = t("saving");
     try {
       const saved = await invoke<string>("set_hotkey", { accel });
       setHotkeyLabels(saved);
-      hkHint.textContent = "已保存并生效，重启后自动恢复。";
+      hkHint.textContent = t("savedHotkey");
     } catch (err) {
-      hkHint.textContent = `保存失败（可能被占用或无效）：${err}`;
+      hkHint.textContent = t("saveHotkeyFailed", { err });
       await refreshHotkeyDisplay();
     }
   });
@@ -223,7 +283,7 @@ export function initSettingsView(opts: { onClose: () => void }): SettingsView {
       llmModel.value = llmLoaded.model || "";
       llmSystem.value = llmLoaded.system_prompt || "";
     } catch (e) {
-      setStatus(`读取配置失败：${e}`, "err");
+      setStatus(t("llmReadFailed", { err: e }), "err");
     }
   })();
 
@@ -247,10 +307,10 @@ export function initSettingsView(opts: { onClose: () => void }): SettingsView {
       await invoke("set_llm_config", { config: cfg });
       llmLoaded = cfg;
       llmDirty = false;
-      setStatus("已保存", "ok");
+      setStatus(t("savedShort"), "ok");
       return true;
     } catch (e) {
-      setStatus(`保存失败：${e}`, "err");
+      setStatus(t("saveFailed", { err: e }), "err");
       return false;
     }
   }
@@ -268,8 +328,8 @@ export function initSettingsView(opts: { onClose: () => void }): SettingsView {
   llmKeyToggle.addEventListener("click", () => {
     const show = llmKey.type === "password";
     llmKey.type = show ? "text" : "password";
-    llmKeyToggle.textContent = show ? "隐藏" : "显示";
-    llmKeyToggle.setAttribute("aria-label", show ? "隐藏密钥" : "显示密钥");
+    llmKeyToggle.textContent = show ? t("hideKey") : t("showKey");
+    llmKeyToggle.setAttribute("aria-label", show ? t("hideKeyAria") : t("showKeyAria"));
     llmKey.focus();
   });
 
