@@ -86,10 +86,14 @@
           <pre id="result-text" class="result-content" tabindex="0"></pre>
           <div id="result-answer" class="result-answer" hidden>
             <div class="result-answer-head">
-              <span data-i18n="aiAnswer">AI 回答</span>
+              <span data-i18n="aiChat">AI 对话</span>
               <button id="btn-copy-answer" class="btn small" data-i18n="copyAnswer">复制回答</button>
             </div>
-            <pre id="result-answer-text" class="result-content"></pre>
+            <div id="result-answer-body" class="result-answer-body"></div>
+            <form id="result-ai-form" class="result-ai-form">
+              <textarea id="result-ai-input" rows="1" placeholder="继续提问…" data-i18n-placeholder="aiInputPlaceholder"></textarea>
+              <button id="result-ai-send" class="btn primary small" type="submit" data-i18n="send">发送</button>
+            </form>
           </div>
         </section>
       </div>

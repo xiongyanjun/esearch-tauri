@@ -159,6 +159,8 @@ pub fn run() {
             commands::get_llm_config,
             commands::set_llm_config,
             commands::llm_chat,
+            commands::llm_chat_messages,
+            commands::llm_translate,
             commands::llm_chat_image,
         ])
         .run(tauri::generate_context!())

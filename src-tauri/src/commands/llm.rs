@@ -166,7 +166,127 @@ pub async fn llm_chat(app: AppHandle, user_text: String) -> Result<String, Strin
     chat(&url, &cfg, messages).await
 }
 
-/// 把截图（PNG 的 base64）发给已配置的**视觉**大模型识别，返回回答文本。
+/// 多轮对话：前端传入完整的 OpenAI 兼容消息数组（role + content，可含 image_url），
+/// 这里只在最前面补上设置里的 system prompt，其余原样转发。
+/// 用于「AI 识图 / AI 回答」结果窗口里的连续追问。
+#[tauri::command]
+pub async fn llm_chat_messages(
+    app: AppHandle,
+    messages: Vec<serde_json::Value>,
+) -> Result<String, String> {
+    if messages.is_empty() {
+        return Err("消息为空".into());
+    }
+    let (url, cfg) = chat_target(&app)?;
+    let mut all: Vec<serde_json::Value> = Vec::new();
+    if let Some(sys) = system_message(&cfg) {
+        all.push(sys);
+    }
+    all.extend(messages);
+    chat(&url, &cfg, all).await
+}
+
+/// 从模型返回里解析出与输入等长的译文数组。
+///
+/// 兼容三种常见返回：纯 JSON 数组、```json 代码块、数组外夹带说明文字；
+/// 单行输入时若 JSON 解析失败，直接按纯文本处理。
+fn parse_translated(raw: &str, n: usize) -> Result<Vec<String>, String> {
+    let mut s = raw.trim();
+    if let Some(rest) = s.strip_prefix("```json") {
+        s = rest.trim_start();
+    } else if let Some(rest) = s.strip_prefix("```") {
+        s = rest.trim_start();
+    }
+    if let Some(rest) = s.strip_suffix("```") {
+        s = rest.trim_end();
+    }
+
+    let as_array = |t: &str| -> Option<Vec<String>> {
+        serde_json::from_str::<Vec<String>>(t)
+            .ok()
+            .filter(|v| v.len() == n)
+    };
+
+    if let Some(v) = as_array(s) {
+        return Ok(v);
+    }
+    // 数组外夹了说明文字：取第一个 [ 到最后一个 ] 之间。
+    if let (Some(a), Some(b)) = (s.find('['), s.rfind(']')) {
+        if b > a {
+            if let Some(v) = as_array(&s[a..=b]) {
+                return Ok(v);
+            }
+        }
+    }
+    // 退而求其次：模型按行返回纯文本。
+    let by_line: Vec<String> = s
+        .lines()
+        .map(|l| l.trim().trim_matches('"').trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect();
+    if by_line.len() == n {
+        return Ok(by_line);
+    }
+    if n == 1 && !s.is_empty() {
+        return Ok(vec![s.trim().trim_matches('"').trim().to_string()]);
+    }
+    Err(format!(
+        "翻译结果格式不正确（需要 {n} 行，实际 {} 行）；原始返回: {}",
+        by_line.len(),
+        truncate(raw, 300)
+    ))
+}
+
+/// 逐行翻译截图里识别出的文字（保持行数与顺序），返回等长的译文数组。
+///
+/// 用户方向：`zh2en` 中译英（默认）/ `en2zh` 英译中。
+/// 行之间共享一次请求，让模型有上下文；返回数组与 OCR 行框一一对应，便于原位覆盖。
+#[tauri::command]
+pub async fn llm_translate(
+    app: AppHandle,
+    lines: Vec<String>,
+    direction: String,
+) -> Result<Vec<String>, String> {
+    let lines: Vec<String> = lines
+        .into_iter()
+        .map(|l| l.trim().to_string())
+        .collect();
+    if lines.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (from, to) = match direction.as_str() {
+        "en2zh" => ("English", "Simplified Chinese"),
+        _ => ("Chinese (Simplified)", "English"),
+    };
+    let n = lines.len();
+    let (url, cfg) = chat_target(&app)?;
+    let system = format!(
+        "You are a professional translation engine. The user sends a JSON array of {n} text \
+lines captured from one screenshot, in reading order. Translate every line from {from} to {to}.\n\
+Rules:\n\
+- Return ONLY a JSON array of exactly {n} strings, in the same order as the input.\n\
+- Do not merge, split, skip, reorder, or add items.\n\
+- Translate each line in the context of the whole array; keep the result natural and concise.\n\
+- Preserve numbers, names, URLs, code, and punctuation.\n\
+- Output no explanations, no markdown, no code fences."
+    );
+    let user = serde_json::to_string(&lines).map_err(|e| e.to_string())?;
+    let messages = vec![
+        serde_json::json!({ "role": "system", "content": system }),
+        serde_json::json!({ "role": "user", "content": user }),
+    ];
+    let raw = chat(&url, &cfg, messages).await?;
+    parse_translated(&raw, n)
+}
+
+/// 识图结果：回答文本 + 实际使用的提示词（前端续聊时要原样放回历史）。
+#[derive(Serialize)]
+pub struct ImageReply {
+    pub answer: String,
+    pub prompt: String,
+}
+
+/// 把截图（PNG 的 base64）发给已配置的**视觉**大模型识别，返回回答与提示词。
 ///
 /// 需要所选模型支持图像输入（OpenAI 兼容的 `image_url` 内容块），
 /// 例如 gpt-4o / qwen-vl / gemini 等；纯文本模型会返回接口错误。
@@ -177,7 +297,7 @@ pub async fn llm_chat_image(
     prompt: String,
     // 界面语言：内置默认识图提示词按它选择中 / 英文。
     lang: String,
-) -> Result<String, String> {
+) -> Result<ImageReply, String> {
     if image_b64.trim().is_empty() {
         return Err("图片为空".into());
     }
@@ -203,9 +323,10 @@ pub async fn llm_chat_image(
     messages.push(serde_json::json!({
         "role": "user",
         "content": [
-            { "type": "text", "text": prompt },
+            { "type": "text", "text": prompt.clone() },
             { "type": "image_url", "image_url": { "url": data_url } }
         ]
     }));
-    chat(&url, &cfg, messages).await
+    let answer = chat(&url, &cfg, messages).await?;
+    Ok(ImageReply { answer, prompt })
 }

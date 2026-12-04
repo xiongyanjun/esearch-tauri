@@ -32,7 +32,62 @@ const aiPanel = document.getElementById("aiPanel") as HTMLDivElement;
 const aiBody = document.getElementById("aiBody") as HTMLDivElement;
 const aiCopy = document.getElementById("aiCopy") as HTMLButtonElement;
 const aiClose = document.getElementById("aiClose") as HTMLButtonElement;
+const aiComposer = document.getElementById("aiComposer") as HTMLFormElement;
+const aiInput = document.getElementById("aiInput") as HTMLTextAreaElement;
+const aiSend = document.getElementById("aiSend") as HTMLButtonElement;
 const veil = document.getElementById("veil") as HTMLDivElement;
+const transLayer = document.getElementById("transLayer") as HTMLDivElement;
+const transBody = document.getElementById("transBody") as HTMLDivElement;
+const transCopy = document.getElementById("transCopy") as HTMLButtonElement;
+const transClose = document.getElementById("transClose") as HTMLButtonElement;
+const transLoading = document.getElementById("transLoading") as HTMLDivElement;
+const transLoadingText = document.getElementById("transLoadingText") as HTMLSpanElement;
+const transDirBtn = document.getElementById("transDirBtn") as HTMLButtonElement;
+const transDirLangs = Array.from(
+  transDirBtn.querySelectorAll<HTMLElement>("[data-dir-role]"),
+);
+const transToggleBtn = document.getElementById("transToggleBtn") as HTMLButtonElement;
+const transToggleLabel = document.getElementById("transToggleLabel") as HTMLSpanElement;
+
+// ---------- 翻译方向（中→英 / 英→中，默认中→英；本机记忆） ----------
+type TransDir = "zh2en" | "en2zh";
+const TRANS_DIR_KEY = "esearch.transDir";
+
+function readTransDir(): TransDir {
+  try {
+    return localStorage.getItem(TRANS_DIR_KEY) === "zh2en" ? "zh2en" : "en2zh";
+  } catch {
+    return "en2zh";
+  }
+}
+
+let transDir: TransDir = readTransDir();
+/** 译文层当前是否切到「原文」视图（仅隐藏译文，保留命中区与切换按钮）。 */
+let showingOriginal = false;
+let translatedText = "";
+/** 当前译文行（物理像素坐标，相对选区），复制/保存图片时同步合成进去。 */
+let transItems: { text: string; box: { x: number; y: number; w: number; h: number } }[] = [];
+
+function markTransDir() {
+  const zh2en = transDir === "zh2en";
+  // 单个方向按钮：箭头默认朝左（英→中），切到中→英时旋转 180° 朝右。
+  transDirBtn.classList.toggle("zh2en", zh2en);
+  transDirBtn.title = t(zh2en ? "transZhEn" : "transEnZh");
+  transDirBtn.setAttribute(
+    "aria-label",
+    `${t("transDir")}: ${t(zh2en ? "transZhEn" : "transEnZh")}`,
+  );
+  // 高亮源语言：中→英时高亮「中」，英→中时高亮「英」。
+  for (const el of transDirLangs) {
+    const isSource = (el.dataset.dirRole === "zh") === zh2en;
+    el.classList.toggle("src", isSource);
+  }
+}
+markTransDir();
+listen("lang-changed", () => {
+  markTransDir();
+  markTransToggle();
+}).catch(() => {});
 
 // ---------- 外观主题（与主窗共用 localStorage 键；主窗保存后由 Rust 广播 theme-changed） ----------
 /** 画布上的选区描边/手柄颜色从 CSS 令牌取，跟随浅色 / 深色主题。 */
@@ -111,11 +166,22 @@ let annotations: Ann[] = [];
 let redoStack: Ann[] = [];
 let drawing: Ann | null = null;
 let busy = false;
-// AI 面板当前展示的回答（用于「复制」）。
+// AI 面板当前展示的最新回答（用于「复制」）。
 let aiAnswer = "";
+/** AI 对话历史（OpenAI 兼容消息）；首条含选区截图，后续追问原样带上。 */
+type AiContent = string | Array<Record<string, unknown>>;
+type AiMessage = { role: "user" | "assistant"; content: AiContent };
+let aiMessages: AiMessage[] = [];
+let aiBusy = false;
+/** 对话代次：重新识图 / 重置框选后，旧请求的回包直接丢弃。 */
+let aiGen = 0;
 
-function status(msg: string, ms = 2000) {
+type StatusKind = "info" | "ok" | "err";
+
+/** 底部状态提示：info 中性、ok 成功、err 失败；颜色跟随主题令牌，不再统一用黄色。 */
+function status(msg: string, ms = 2000, kind: StatusKind = "info") {
   statusEl.textContent = msg;
+  statusEl.dataset.kind = kind;
   statusEl.style.display = "block";
   if (ms > 0) setTimeout(() => (statusEl.style.display = "none"), ms);
 }
@@ -375,6 +441,8 @@ function resizeFrom(handle: string, cx: number, cy: number) {
 // ---------- 鼠标 ----------
 canvas.addEventListener("mousedown", (e) => {
   if (e.button !== 0 || busy) return;
+  // 开始在画布上操作 → 收起译文层（否则它会挡住选框/工具）
+  hideTransLayer();
   // 用户开始在这块屏上操作 → 在这里预热 OCR（多屏时未必是打开时光标所在的那块屏）
   prewarmOcr();
   const x = e.clientX,
@@ -638,10 +706,24 @@ function redo() {
   render();
 }
 
+/** 当前文字选区是否落在某个面板里（译文 / AI 回答）——此时 Ctrl+C 应复制文字而不是图片。 */
+function selectionInside(el: HTMLElement): boolean {
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || !sel.anchorNode) return false;
+  const node = sel.anchorNode.nodeType === Node.TEXT_NODE ? sel.anchorNode.parentNode : sel.anchorNode;
+  return !!node && el.contains(node);
+}
+
 // ---------- 键盘 ----------
 window.addEventListener("keydown", (e) => {
   if (textInput.style.display === "block") return;
+  // 在 AI 追问输入框里打字：不触发工具快捷键 / Enter 复制图片。
+  if ((e.target as HTMLElement | null)?.closest("#aiComposer")) return;
   const mod = e.ctrlKey || e.metaKey;
+  // 面板里选中了文字：让浏览器执行原生复制，别被「复制图片」拦截。
+  if (mod && e.key.toLowerCase() === "c" && (selectionInside(transLayer) || selectionInside(aiPanel))) {
+    return;
+  }
   // 工具快捷键（无修饰键）：V 选择 / R 矩形 / A 箭头 / P 画笔 / T 文字 / H 高亮
   if (!mod && !e.altKey) {
     const map: Record<string, Tool> = { v: "select", r: "rect", a: "arrow", p: "pen", t: "text", h: "highlight" };
@@ -666,11 +748,17 @@ window.addEventListener("keydown", (e) => {
   if (mod && e.key.toLowerCase() === "c" && rect.w >= 2) {
     e.preventDefault();
     doCopy();
+  } else if (mod && e.key.toLowerCase() === "t" && rect.w >= 2) {
+    e.preventDefault();
+    doTranslate();
   } else if (mod && e.key.toLowerCase() === "s" && rect.w >= 2) {
     e.preventDefault();
     doSave();
-  } else if (e.key === "Escape") closeOverlay();
-  else if (e.key === "Enter" && rect.w >= 2) doCopy();
+  } else if (e.key === "Escape") {
+    // 译文覆盖层优先关闭，再退整个框选窗
+    if (!transLayer.hidden) hideTransLayer();
+    else closeOverlay();
+  } else if (e.key === "Enter" && rect.w >= 2) doCopy();
   else if (mod && e.key.toLowerCase() === "z" && !e.shiftKey) undo();
   else if (mod && (e.key.toLowerCase() === "y" || (e.key.toLowerCase() === "z" && e.shiftKey))) redo();
 });
@@ -686,6 +774,28 @@ function physRect() {
   };
 }
 
+const CANVAS_FONT =
+  '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif';
+
+/** 把当前译文按行框画进导出图（与屏幕上 #transLayer 的覆盖效果一致）。 */
+function drawTranslatedRegion(g: CanvasRenderingContext2D, p: { w: number; h: number }) {
+  const dark = document.documentElement.dataset.theme === "dark";
+  g.fillStyle = dark ? "rgba(28,28,30,0.94)" : "rgba(255,255,255,0.96)";
+  g.fillRect(0, 0, p.w, p.h);
+  g.fillStyle = dark ? "#f5f5f7" : "#1d1d1f";
+  g.textAlign = "left";
+  g.textBaseline = "middle";
+  for (const it of transItems) {
+    if (!it.text) continue;
+    let fs = it.box.h * 0.82;
+    g.font = `500 ${fs}px ${CANVAS_FONT}`;
+    const tw = g.measureText(it.text).width;
+    if (tw > it.box.w && tw > 0) fs = Math.max(6, fs * (it.box.w / tw));
+    g.font = `500 ${fs}px ${CANVAS_FONT}`;
+    g.fillText(it.text, it.box.x, it.box.y + it.box.h / 2);
+  }
+}
+
 /** 合成底图 + 标注，返回物理像素 canvas。 */
 function exportCanvas(): HTMLCanvasElement {
   const s = bgW() / window.innerWidth;
@@ -695,6 +805,8 @@ function exportCanvas(): HTMLCanvasElement {
   c.height = p.h;
   const g = c.getContext("2d")!;
   g.drawImage(bg, p.x, p.y, p.w, p.h, 0, 0, p.w, p.h);
+  // 切到「原文」视图时导出原图，保证复制/保存的结果与屏幕所见一致。
+  if (!transLayer.hidden && !showingOriginal && transItems.length) drawTranslatedRegion(g, p);
   const map: MapFn = (pt) => [(pt.x - rect.x) * s, (pt.y - rect.y) * s];
   g.save();
   g.beginPath();
@@ -725,8 +837,10 @@ async function doCopy() {
   if (busy) return;
   busy = true;
   try {
-    status(t("copiedClipboard"));
-    if (annotations.length === 0) {
+    status(t("copiedClipboard"), 2000, "ok");
+    // 无标注且没有译文层（或正处于「原文」视图）时才走 Rust 的原始像素路径；
+    // 有译文且正在显示译文时需合成后再复制。
+    if (annotations.length === 0 && (transLayer.hidden || showingOriginal)) {
       await invoke("clip_region_to_clipboard", { ...physRect() });
     } else {
       const bytes = await canvasBytes(exportCanvas());
@@ -734,7 +848,7 @@ async function doCopy() {
     }
     closeOverlay();
   } catch (e) {
-    status(t("copyFailed", { err: e }), 3000);
+    status(t("copyFailed", { err: e }), 3000, "err");
     busy = false;
   }
 }
@@ -759,34 +873,132 @@ function positionAiPanel() {
   aiPanel.style.top = `${py}px`;
 }
 
-/** 把选区图像（含标注）发给视觉大模型识别，结果显示在选区旁的面板。 */
+/** 清空当前对话（开始新一轮识图 / 重置框选时）。 */
+function resetAiChat() {
+  aiGen++;
+  aiBody.textContent = "";
+  aiMessages = [];
+  aiAnswer = "";
+  aiBusy = false;
+  aiInput.value = "";
+  autoGrowAiInput();
+  setAiComposerEnabled(false);
+}
+
+/** 首轮识图成功前不允许追问，避免没有上下文地空聊。 */
+function setAiComposerEnabled(on: boolean) {
+  aiInput.disabled = !on;
+  aiSend.disabled = !on;
+}
+
+function appendAiMsg(
+  role: "user" | "assistant",
+  text: string,
+  kind?: "loading" | "error",
+): HTMLDivElement {
+  const msg = document.createElement("div");
+  msg.className = `ai-msg ${role}${kind ? ` ${kind}` : ""}`;
+  const bubble = document.createElement("div");
+  bubble.className = "ai-bubble";
+  bubble.textContent = text;
+  msg.appendChild(bubble);
+  aiBody.appendChild(msg);
+  aiBody.scrollTop = aiBody.scrollHeight;
+  positionAiPanel();
+  return msg;
+}
+
+function autoGrowAiInput() {
+  aiInput.style.height = "auto";
+  // border-box 下 scrollHeight 不含上下边框，补 2px 才不会出现细滚动条。
+  aiInput.style.height = `${Math.min(aiInput.scrollHeight + 2, 96)}px`;
+  positionAiPanel();
+}
+
+/** 把选区图像（含标注）发给视觉大模型识别；成功后保留这一轮（含图）作为对话历史。 */
 async function doAiImage() {
-  if (busy) return;
+  if (busy || aiBusy) return;
   if (rect.w < 2 || rect.h < 2) return;
   busy = true;
-  aiAnswer = "";
-  aiBody.className = "loading";
-  aiBody.textContent = t("aiLoading");
+  hideTransLayer();
+  resetAiChat();
+  const gen = aiGen;
   aiPanel.style.display = "flex";
+  appendAiMsg("user", t("aiImageSent"));
+  const loading = appendAiMsg("assistant", t("aiLoading"), "loading");
   positionAiPanel();
   try {
     const bytes = await canvasBytes(exportCanvas());
-    // 提示词留空 → Rust 使用主窗配置的「识图提示词」，未配置则用内置默认
-    const answer = await invoke<string>("llm_chat_image", {
-      imageB64: bytesToBase64(bytes),
+    const imageB64 = bytesToBase64(bytes);
+    // 提示词留空 → Rust 使用主窗配置的「识图提示词」，未配置则用内置默认；
+    // 返回值同时带回实际使用的提示词，续聊时原样放回历史。
+    const reply = await invoke<{ answer: string; prompt: string }>("llm_chat_image", {
+      imageB64,
       prompt: "",
       lang: document.documentElement.lang,
     });
-    aiAnswer = answer;
-    aiBody.className = "";
-    aiBody.textContent = answer;
+    loading.remove();
+    if (gen !== aiGen) return;
+    aiAnswer = reply.answer;
+    aiMessages = [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: reply.prompt },
+          { type: "image_url", image_url: { url: `data:image/png;base64,${imageB64}` } },
+        ],
+      },
+      { role: "assistant", content: reply.answer },
+    ];
+    appendAiMsg("assistant", reply.answer);
+    setAiComposerEnabled(true);
+    autoGrowAiInput();
   } catch (e) {
+    loading.remove();
+    if (gen !== aiGen) return;
     aiAnswer = "";
-    aiBody.className = "error";
-    aiBody.textContent = t("aiFailed", { err: e });
+    appendAiMsg("assistant", t("aiFailed", { err: e }), "error");
+    setAiComposerEnabled(false);
+  } finally {
+    busy = false;
+    if (gen === aiGen) positionAiPanel();
   }
-  positionAiPanel();
-  busy = false;
+}
+
+/** 在识图结果上继续追问：带上完整历史（含首轮截图）再请求一次。 */
+async function sendAiFollowup() {
+  if (aiBusy) return;
+  const text = aiInput.value.trim();
+  if (!text || aiMessages.length === 0) return;
+  const gen = aiGen;
+  aiInput.value = "";
+  autoGrowAiInput();
+  appendAiMsg("user", text);
+  aiMessages.push({ role: "user", content: text });
+  aiBusy = true;
+  setAiComposerEnabled(false);
+  const loading = appendAiMsg("assistant", t("aiThinking"), "loading");
+  try {
+    const answer = await invoke<string>("llm_chat_messages", { messages: aiMessages });
+    loading.remove();
+    if (gen !== aiGen) return;
+    aiMessages.push({ role: "assistant", content: answer });
+    aiAnswer = answer;
+    appendAiMsg("assistant", answer);
+  } catch (e) {
+    loading.remove();
+    if (gen !== aiGen) return;
+    // 失败的一轮不留在历史里，避免下次追问带着一条没有回答的用户消息。
+    aiMessages.pop();
+    appendAiMsg("assistant", t("aiRequestFailed", { err: e }), "error");
+  } finally {
+    if (gen === aiGen) {
+      aiBusy = false;
+      setAiComposerEnabled(aiMessages.length > 0);
+      aiInput.focus();
+      positionAiPanel();
+    }
+  }
 }
 
 /** PNG 字节 → base64（分块拼接，避免大图触发调用栈溢出）。 */
@@ -802,13 +1014,197 @@ function bytesToBase64(bytes: number[]): string {
 aiCopy.addEventListener("click", async () => {
   if (!aiAnswer) return;
   await writeText(aiAnswer);
-  status(t("copiedAnswer"), 1500);
+  status(t("copiedAnswer"), 1500, "ok");
 });
 aiClose.addEventListener("click", hideAiPanel);
+
+aiComposer.addEventListener("submit", (e) => {
+  e.preventDefault();
+  void sendAiFollowup();
+});
+aiInput.addEventListener("input", autoGrowAiInput);
+aiInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    e.stopPropagation();
+    void sendAiFollowup();
+  } else if (e.key === "Escape") {
+    e.preventDefault();
+    e.stopPropagation();
+    hideAiPanel();
+  }
+});
+
+// ---------- 翻译：OCR 选区文字 → 大模型逐行翻译 → 原位覆盖 ----------
+type OcrLine = { text: string; box: { x: number; y: number; w: number; h: number } };
+
+/** 同步「原文 / 译文」切换按钮的文案：按钮写的是点击后要去往的视图。 */
+function markTransToggle() {
+  const label = showingOriginal ? t("showTranslation") : t("showOriginal");
+  const tip = showingOriginal ? t("showTranslationTip") : t("showOriginalTip");
+  transToggleLabel.textContent = label;
+  transToggleBtn.title = tip;
+  transToggleBtn.setAttribute("aria-label", tip);
+}
+
+/** 新译文出现时回到「译文」视图（切换按钮始终在译文层的工具条里）。 */
+function showTransToggle() {
+  showingOriginal = false;
+  transLayer.classList.remove("show-original");
+  markTransToggle();
+}
+
+function hideTransToggle() {
+  showingOriginal = false;
+  transLayer.classList.remove("show-original");
+}
+
+/** 在译文与原图之间切换：仅隐藏行文字与毛玻璃底，选区本身与操作栏保持可用。 */
+function toggleTransView() {
+  if (transLayer.hidden) return;
+  showingOriginal = !showingOriginal;
+  transLayer.classList.toggle("show-original", showingOriginal);
+  markTransToggle();
+}
+
+function hideTransLayer() {
+  transLayer.hidden = true;
+  transBody.textContent = "";
+  translatedText = "";
+  transItems = [];
+  hideTransToggle();
+}
+
+/** 等待动画贴着选区中心，并限制在选区所在屏内。 */
+function positionTransLoading() {
+  const w = transLoading.offsetWidth;
+  const h = transLoading.offsetHeight;
+  const b = boundsFor(rect);
+  const cx = rect.x + rect.w / 2;
+  const cy = rect.y + rect.h / 2;
+  transLoading.style.left = `${clamp(
+    cx,
+    b.x0 + w / 2 + 8,
+    Math.max(b.x0 + w / 2 + 8, b.x1 - w / 2 - 8),
+  )}px`;
+  transLoading.style.top = `${clamp(
+    cy,
+    b.y0 + h / 2 + 8,
+    Math.max(b.y0 + h / 2 + 8, b.y1 - h / 2 - 8),
+  )}px`;
+}
+
+function showTransLoading(msg: string) {
+  transLoadingText.textContent = msg;
+  transLoading.hidden = false;
+  positionTransLoading();
+}
+
+function hideTransLoading() {
+  transLoading.hidden = true;
+}
+
+/** 把译文按 OCR 行框铺到选区上：整块盖住原内容，每行按框宽高缩放贴合。 */
+function renderTranslation(lines: OcrLine[], out: string[]) {
+  const s = scale > 0 ? scale : 1;
+  transLayer.style.left = `${rect.x}px`;
+  transLayer.style.top = `${rect.y}px`;
+  transLayer.style.width = `${rect.w}px`;
+  transLayer.style.height = `${rect.h}px`;
+  transBody.textContent = "";
+  // 必须先显示再量尺寸：display:none 时 scrollWidth/scrollHeight 都是 0，
+  // 缩放系数会算成 1，文字会以 64px 原尺寸堆在左上角。
+  transLayer.hidden = false;
+  const parts: string[] = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    const text = (out[i] ?? "").trim();
+    parts.push(text);
+    const w = Math.max(1, l.box.w / s);
+    const h = Math.max(1, l.box.h / s);
+
+    const row = document.createElement("div");
+    row.className = "trans-line";
+    row.style.left = `${l.box.x / s}px`;
+    row.style.top = `${l.box.y / s}px`;
+    row.style.width = `${w}px`;
+    row.style.height = `${h}px`;
+
+    const span = document.createElement("span");
+    span.textContent = text;
+    span.style.fontSize = "64px";
+    row.appendChild(span);
+    transBody.appendChild(row);
+
+    // 以 64px 量出自然尺寸，再整体缩放到原文字框内（保持纵横比，避免拉伸变形）。
+    const nw = Math.max(1, span.scrollWidth);
+    const nh = Math.max(1, span.scrollHeight);
+    const k = Math.min(w / nw, h / nh, 1);
+    span.style.transform = `scale(${k})`;
+  }
+
+  translatedText = parts.join("\n");
+  transItems = lines.map((l, i) => ({
+    text: (out[i] ?? "").trim(),
+    box: { ...l.box },
+  }));
+  showTransToggle();
+}
+
+async function doTranslate() {
+  if (busy) return;
+  if (rect.w < 2 || rect.h < 2) return;
+  busy = true;
+  hideTransLayer();
+  hideAiPanel();
+  try {
+    showTransLoading(t("detectingText"));
+    setOcrProgress((phase, cur, total) => {
+      if (phase === "det") showTransLoading(t("detectingText"));
+      else showTransLoading(t("ocrProgress", { cur, total }));
+    });
+    const lines = await ocrLines(bgRegionCanvas());
+    if (!lines.length) {
+      hideTransLoading();
+      status(t("noText"), 2500);
+      return;
+    }
+    showTransLoading(t("translating"));
+    const out = await invoke<string[]>("llm_translate", {
+      lines: lines.map((l) => l.text),
+      direction: transDir,
+    });
+    if (!out.length) {
+      hideTransLoading();
+      status(t("translateEmpty"), 2500, "err");
+      return;
+    }
+    hideTransLoading();
+    renderTranslation(lines, out);
+    status("", 1);
+  } catch (e) {
+    hideTransLoading();
+    status(t("translateFailed", { err: e }), 3000, "err");
+  } finally {
+    hideTransLoading();
+    setOcrProgress(null);
+    busy = false;
+  }
+}
+
+transToggleBtn.addEventListener("click", toggleTransView);
+transCopy.addEventListener("click", async () => {
+  if (!translatedText) return;
+  await writeText(translatedText);
+  status(t("copiedTranslation"), 1500, "ok");
+});
+transClose.addEventListener("click", hideTransLayer);
 
 async function doExtract() {
   if (busy) return;
   busy = true;
+  hideTransLayer();
   try {
     status(t("detectingText"), 0);
     // OCR 逐行识别时实时反馈进度（det → rec k/N），避免误以为卡死。
@@ -839,7 +1235,7 @@ async function doExtract() {
     });
     closeOverlay();
   } catch (e) {
-    status(t("extractFailed", { err: e }), 3000);
+    status(t("extractFailed", { err: e }), 3000, "err");
   } finally {
     setOcrProgress(null);
     busy = false;
@@ -852,9 +1248,9 @@ async function doSave() {
   try {
     const bytes = await canvasBytes(exportCanvas());
     const path = await invoke<string>("save_png_default", { bytes });
-    status(t("saved", { path }), 3000);
+    status(t("saved", { path }), 3000, "ok");
   } catch (e) {
-    status(t("saveFailed", { err: e }), 3000);
+    status(t("saveFailed", { err: e }), 3000, "err");
   }
   busy = false;
 }
@@ -862,6 +1258,7 @@ async function doSave() {
 // ---------- 工具栏 ----------
 function setTool(t: Tool) {
   tool = t;
+  hideTransLayer();
   // 选了标注工具就退出“自动框选窗口”，否则鼠标一动选区会跟着变
   if (t !== "select") {
     autoMode = false;
@@ -897,8 +1294,21 @@ bar.addEventListener("click", (e) => {
   const t = (e.target as HTMLElement).closest("button") as HTMLButtonElement | null;
   if (!t) return;
   const act = t.dataset.act;
+  if (act === "dir") {
+    transDir = transDir === "en2zh" ? "zh2en" : "en2zh";
+    try {
+      localStorage.setItem(TRANS_DIR_KEY, transDir);
+    } catch {
+      /* ignore */
+    }
+    markTransDir();
+    // 方向变了，旧译文不再对应当前选择；收起，等用户重新点「翻译」。
+    hideTransLayer();
+    return;
+  }
   if (act === "copy") doCopy();
   else if (act === "extract") doExtract();
+  else if (act === "translate") doTranslate();
   else if (act === "ai") doAiImage();
   else if (act === "save") doSave();
   else if (act === "cancel") closeOverlay();
@@ -963,7 +1373,9 @@ function closeOverlay() {
 // 每次新截图前重置所有交互状态（复用覆盖窗时用）。
 function resetState() {
   hideAiPanel();
-  aiAnswer = "";
+  hideTransLayer();
+  hideTransLoading();
+  resetAiChat();
   rect = { x: 0, y: 0, w: 0, h: 0 };
   annotations = [];
   redoStack = [];
@@ -1108,9 +1520,9 @@ function prewarmOcr() {
     try {
       status(t("ocrLoading"), 0);
       await getRunner();
-      status(t("ocrReady"), 3000);
+      status(t("ocrReady"), 3000, "ok");
     } catch (e) {
-      status(t("ocrLoadFailed", { err: e }), 3000);
+      status(t("ocrLoadFailed", { err: e }), 3000, "err");
     }
   }, 200);
 }
@@ -1138,8 +1550,11 @@ function fitCanvas() {
 }
 
 window.addEventListener("resize", () => {
+  // 译文层按旧选区定位，窗口尺寸变化后直接收起，避免错位。
+  hideTransLayer();
   fitCanvas();
   render();
+  if (!transLoading.hidden) positionTransLoading();
 });
 
 init();

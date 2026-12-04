@@ -27,8 +27,11 @@ export function initResultView(): ResultView {
   const copyBtn = document.getElementById("btn-copy-text") as HTMLButtonElement;
   const aiBtn = document.getElementById("btn-ai") as HTMLButtonElement;
   const answerBox = document.getElementById("result-answer") as HTMLDivElement;
-  const answerText = document.getElementById("result-answer-text") as HTMLPreElement;
+  const answerBody = document.getElementById("result-answer-body") as HTMLDivElement;
   const copyAnswerBtn = document.getElementById("btn-copy-answer") as HTMLButtonElement;
+  const aiForm = document.getElementById("result-ai-form") as HTMLFormElement;
+  const aiInput = document.getElementById("result-ai-input") as HTMLTextAreaElement;
+  const aiSend = document.getElementById("result-ai-send") as HTMLButtonElement;
   const ctx = document.getElementById("result-ctx") as HTMLDivElement;
 
   let currentText = "";
@@ -36,6 +39,14 @@ export function initResultView(): ResultView {
   let lineSpans: HTMLSpanElement[] = [];
   let countTimer = 0;
   let layoutRaf = 0;
+
+  // ---------- AI 对话 ----------
+  type ChatMsg = { role: "user" | "assistant"; content: string };
+  let chat: ChatMsg[] = [];
+  let lastAnswer = "";
+  let aiBusy = false;
+  /** 对话代次：重新识别 / 开始新一轮提问后，旧请求的回包直接丢弃。 */
+  let chatGen = 0;
 
   // ---------- 数据 ----------
   function setCount() {
@@ -57,8 +68,8 @@ export function initResultView(): ResultView {
       currentText = data.text || "";
       currentLines = data.lines || [];
       textEl.textContent = currentText;
+      resetChat();
       answerBox.hidden = true;
-      answerText.textContent = "";
       setCount();
       if (data.image) {
         img.src = data.image;
@@ -199,7 +210,7 @@ export function initResultView(): ResultView {
     hideCtx();
     if (act === "copy" && ctxText) void copyWithStatus(ctxText);
     else if (act === "copy-all") void copyWithStatus(currentText);
-    else if (act === "ask" && ctxText) void askAi(ctxText);
+    else if (act === "ask" && ctxText) void startAsk(ctxText, t("aiAskSelection"));
   });
 
   document.addEventListener("mousedown", (e) => {
@@ -218,25 +229,127 @@ export function initResultView(): ResultView {
     true,
   );
 
-  // ---------- 复制 / AI ----------
-  async function askAi(input: string) {
-    if (!input) return;
+  // ---------- 复制 / AI 对话 ----------
+  function setAiBusy(b: boolean) {
+    aiBusy = b;
+    aiBtn.disabled = b;
+    aiInput.disabled = b || chat.length === 0;
+    aiSend.disabled = b || chat.length === 0;
+    copyAnswerBtn.disabled = b || !lastAnswer;
+  }
+
+  function appendMsg(
+    role: "user" | "assistant",
+    text: string,
+    kind?: "loading" | "error",
+  ): HTMLDivElement {
+    const msg = document.createElement("div");
+    msg.className = `result-ai-msg ${role}${kind ? ` ${kind}` : ""}`;
+    const bubble = document.createElement("div");
+    bubble.className = "result-ai-bubble";
+    bubble.textContent = text;
+    msg.appendChild(bubble);
+    answerBody.appendChild(msg);
+    answerBody.scrollTop = answerBody.scrollHeight;
+    return msg;
+  }
+
+  function autoGrowAiInput() {
+    aiInput.style.height = "auto";
+    // border-box 下 scrollHeight 不含上下边框，补 2px 才不会出现细滚动条。
+    aiInput.style.height = `${Math.min(aiInput.scrollHeight + 2, 88)}px`;
+  }
+
+  function resetChat() {
+    chatGen++;
+    chat = [];
+    lastAnswer = "";
+    aiBusy = false;
+    answerBody.textContent = "";
+    aiInput.value = "";
+    aiInput.style.height = "auto";
+    setAiBusy(false);
+  }
+
+  /** 新一轮提问：把整段识别文字（或选中文字）作为首条消息，随后可继续追问。 */
+  async function startAsk(input: string, label: string) {
+    if (!input || aiBusy) return;
+    resetChat();
+    const gen = chatGen;
     answerBox.hidden = false;
-    answerText.textContent = t("aiAsking");
-    aiBtn.disabled = true;
+    appendMsg("user", label);
+    chat.push({ role: "user", content: input });
+    setAiBusy(true);
+    const loading = appendMsg("assistant", t("aiThinking"), "loading");
     try {
-      const answer = await invoke<string>("llm_chat", { userText: input });
-      answerText.textContent = answer;
+      const answer = await invoke<string>("llm_chat_messages", { messages: chat });
+      loading.remove();
+      if (gen !== chatGen) return;
+      chat.push({ role: "assistant", content: answer });
+      lastAnswer = answer;
+      appendMsg("assistant", answer);
     } catch (e) {
-      answerText.textContent = t("aiRequestFailed", { err: e });
+      loading.remove();
+      if (gen !== chatGen) return;
+      chat.pop();
+      appendMsg("assistant", t("aiRequestFailed", { err: e }), "error");
     } finally {
-      aiBtn.disabled = false;
+      if (gen === chatGen) setAiBusy(false);
     }
   }
 
+  async function sendFollowup() {
+    if (aiBusy) return;
+    const text = aiInput.value.trim();
+    if (!text || chat.length === 0) return;
+    const gen = chatGen;
+    aiInput.value = "";
+    autoGrowAiInput();
+    appendMsg("user", text);
+    chat.push({ role: "user", content: text });
+    setAiBusy(true);
+    const loading = appendMsg("assistant", t("aiThinking"), "loading");
+    try {
+      const answer = await invoke<string>("llm_chat_messages", { messages: chat });
+      loading.remove();
+      if (gen !== chatGen) return;
+      chat.push({ role: "assistant", content: answer });
+      lastAnswer = answer;
+      appendMsg("assistant", answer);
+    } catch (e) {
+      loading.remove();
+      if (gen !== chatGen) return;
+      chat.pop();
+      appendMsg("assistant", t("aiRequestFailed", { err: e }), "error");
+    } finally {
+      if (gen === chatGen) {
+        setAiBusy(false);
+        aiInput.focus();
+      }
+    }
+  }
+
+  aiForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    void sendFollowup();
+  });
+  aiInput.addEventListener("input", autoGrowAiInput);
+  aiInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      void sendFollowup();
+    } else if (e.key === "Escape") {
+      // 输入框里按 Esc 只退出输入，不把整个结果视图切走。
+      e.stopPropagation();
+      aiInput.blur();
+    }
+  });
+
   copyBtn.addEventListener("click", () => void copyWithStatus(currentText));
-  copyAnswerBtn.addEventListener("click", () => void copyWithStatus(answerText.textContent || ""));
-  aiBtn.addEventListener("click", () => void askAi(currentText));
+  copyAnswerBtn.addEventListener("click", () => void copyWithStatus(lastAnswer));
+  aiBtn.addEventListener("click", () => void startAsk(currentText, t("aiAskAll")));
+  setAiBusy(false);
 
   return {
     reload,

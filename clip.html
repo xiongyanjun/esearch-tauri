@@ -24,6 +24,11 @@
         --glass-border: rgba(255, 255, 255, 0.16);
         --glass-border-strong: rgba(255, 255, 255, 0.34);
         --panel: rgba(28, 28, 30, 0.9);
+        /* 译文覆盖层：低透明度，直接透出底图，不做磨砂 */
+        --trans-panel: rgba(28, 28, 30, 0.5);
+        /* 低透明度下用描边式阴影把译文从底图文字里拎出来 */
+        --trans-text-shadow: 0 0 2px rgba(0, 0, 0, 0.95), 0 1px 4px rgba(0, 0, 0, 0.85),
+          0 2px 10px rgba(0, 0, 0, 0.55);
         --popover: rgba(44, 44, 46, 0.98);
         --label: #f5f5f7;
         --label-2: #aeaeb2;
@@ -34,6 +39,7 @@
         --accent-border: rgba(10, 132, 255, 0.38);
         --danger: #ff6961;
         --danger-soft: rgba(255, 69, 58, 0.14);
+        --success: #30d158;
         --warning: #ffd60a;
         --fill: rgba(255, 255, 255, 0.1);
         --fill-hover: rgba(255, 255, 255, 0.17);
@@ -57,6 +63,9 @@
         --glass-border: rgba(0, 0, 0, 0.12);
         --glass-border-strong: rgba(0, 0, 0, 0.32);
         --panel: rgba(255, 255, 255, 0.94);
+        --trans-panel: rgba(255, 255, 255, 0.5);
+        --trans-text-shadow: 0 0 2px rgba(255, 255, 255, 0.95), 0 1px 4px rgba(255, 255, 255, 0.9),
+          0 2px 10px rgba(255, 255, 255, 0.7);
         --popover: rgba(255, 255, 255, 0.98);
         --label: #1d1d1f;
         --label-2: #6e6e73;
@@ -67,6 +76,7 @@
         --accent-border: rgba(0, 113, 227, 0.36);
         --danger: #d70015;
         --danger-soft: rgba(215, 0, 21, 0.1);
+        --success: #248a3d;
         --warning: #9a5b00;
         --fill: rgba(0, 0, 0, 0.06);
         --fill-hover: rgba(0, 0, 0, 0.11);
@@ -331,6 +341,37 @@
         margin: 4px 4px;
         background: var(--glass-border);
       }
+      /* 翻译方向：一个按钮，用箭头方向表示中→英 / 英→中（默认英→中） */
+      #bar .transdir {
+        gap: 5px;
+        padding: 0 9px;
+        margin: 0 2px;
+        border-radius: var(--radius);
+        background: var(--fill);
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+      }
+      #bar .transdir:hover {
+        background: var(--fill-hover);
+      }
+      #bar .transdir .dir-lang {
+        color: var(--label-3);
+        transition: color 0.2s ease;
+      }
+      #bar .transdir .dir-lang.src {
+        color: var(--label);
+      }
+      #bar .transdir .dir-arrow {
+        width: 16px;
+        height: 16px;
+        color: var(--accent);
+        transform: rotate(180deg);
+        transition: transform 0.26s cubic-bezier(0.34, 1.3, 0.64, 1);
+      }
+      #bar .transdir.zh2en .dir-arrow {
+        transform: rotate(0deg);
+      }
 
       /* 标注文字输入框 */
       #textInput {
@@ -362,18 +403,30 @@
         -webkit-backdrop-filter: blur(28px) saturate(1.4);
         border: 1px solid var(--glass-border);
         box-shadow: var(--shadow), var(--hairline);
-        color: var(--warning);
+        color: var(--label);
         font-size: 12px;
         z-index: 30;
+      }
+      /* 状态提示与浮层同一套配色：中性用正文色 + 强调色圆点，成功绿色，失败红色。 */
+      #status[data-kind="err"] {
+        color: var(--danger);
       }
       #status::before {
         content: "";
         width: 7px;
         height: 7px;
         border-radius: 50%;
-        background: currentColor;
-        box-shadow: 0 0 8px currentColor;
+        background: var(--accent);
+        box-shadow: 0 0 8px var(--accent);
         flex: 0 0 auto;
+      }
+      #status[data-kind="ok"]::before {
+        background: var(--success);
+        box-shadow: 0 0 8px var(--success);
+      }
+      #status[data-kind="err"]::before {
+        background: var(--danger);
+        box-shadow: 0 0 8px var(--danger);
       }
 
       /* AI 识图结果面板 */
@@ -386,6 +439,8 @@
         max-height: 70vh;
         display: none;
         flex-direction: column;
+        user-select: text;
+        -webkit-user-select: text;
         background: var(--panel);
         backdrop-filter: blur(28px) saturate(1.4);
         -webkit-backdrop-filter: blur(28px) saturate(1.4);
@@ -447,10 +502,107 @@
       #aiBody {
         padding: 12px 14px;
         overflow: auto;
-        white-space: pre-wrap;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
         line-height: 1.65;
         word-break: break-word;
         flex: 1 1 auto;
+        min-height: 0;
+      }
+      /* AI 对话气泡：用户靠右（强调色），助手靠左（半透明填充）。 */
+      #aiBody .ai-msg {
+        display: flex;
+      }
+      #aiBody .ai-msg.user {
+        justify-content: flex-end;
+      }
+      #aiBody .ai-bubble {
+        max-width: 86%;
+        padding: 8px 11px;
+        border-radius: 10px;
+        background: var(--fill);
+        border: 1px solid var(--glass-border);
+        white-space: pre-wrap;
+        word-break: break-word;
+        user-select: text;
+        -webkit-user-select: text;
+      }
+      #aiBody .ai-msg.user .ai-bubble {
+        background: var(--accent-soft);
+        border-color: transparent;
+      }
+      #aiBody .ai-msg.error .ai-bubble {
+        color: var(--danger);
+      }
+      #aiBody .ai-msg.loading .ai-bubble {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--label-2);
+      }
+      #aiBody .ai-msg.loading .ai-bubble::before {
+        content: "";
+        width: 13px;
+        height: 13px;
+        border-radius: 50%;
+        border: 2px solid var(--spinner-track);
+        border-top-color: var(--accent);
+        animation: spin 0.8s linear infinite;
+        flex: 0 0 auto;
+      }
+      #aiComposer {
+        flex: 0 0 auto;
+        display: flex;
+        align-items: flex-end;
+        gap: 8px;
+        padding: 9px 10px;
+        border-top: 1px solid var(--glass-border);
+      }
+      #aiInput {
+        flex: 1 1 auto;
+        min-width: 0;
+        min-height: 30px;
+        max-height: 96px;
+        padding: 6px 9px;
+        border: 1px solid var(--glass-border);
+        border-radius: 8px;
+        background: var(--fill);
+        color: var(--label);
+        font: inherit;
+        line-height: 1.45;
+        resize: none;
+        outline: none;
+      }
+      #aiInput::placeholder {
+        color: var(--label-3);
+      }
+      #aiInput:focus {
+        border-color: var(--accent);
+        box-shadow: 0 0 0 3px var(--accent-soft);
+      }
+      #aiInput:disabled {
+        opacity: 0.55;
+      }
+      #aiSend {
+        flex: 0 0 auto;
+        height: 30px;
+        padding: 0 12px;
+        border: 0;
+        border-radius: 8px;
+        background: var(--accent);
+        color: #fff;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background 0.12s ease;
+      }
+      #aiSend:hover {
+        background: var(--accent-hover);
+      }
+      #aiSend:disabled {
+        opacity: 0.45;
+        cursor: default;
       }
       #aiBody::-webkit-scrollbar {
         width: 10px;
@@ -480,6 +632,131 @@
       #aiBody.error {
         color: var(--danger);
       }
+      /* 译文层：盖住选区原内容，把译文按 OCR 行框原位排布 */
+      #transLayer {
+        position: fixed;
+        left: 0;
+        top: 0;
+        z-index: 15;
+        background: var(--trans-panel);
+        backdrop-filter: blur(6px) saturate(1.08);
+        -webkit-backdrop-filter: blur(6px) saturate(1.08);
+        border: 1px solid var(--glass-border);
+        border-radius: 6px;
+        box-shadow: var(--shadow), var(--hairline);
+        overflow: hidden;
+        color: var(--label);
+        cursor: text;
+        user-select: text;
+        -webkit-user-select: text;
+      }
+      #transLayer[hidden] {
+        display: none;
+      }
+      /* 切到「原文」：去掉覆盖层的底色/毛玻璃/边框，只保留透明命中区，
+         这样底下的原图完全露出，右上角的工具按钮和主栏切换按钮仍可点击。 */
+      #transLayer.show-original {
+        background: transparent;
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+        border-color: transparent;
+        box-shadow: none;
+        cursor: default;
+      }
+      #transLayer.show-original .trans-line {
+        display: none;
+      }
+      #transBody {
+        position: absolute;
+        inset: 0;
+      }
+      #transLayer .trans-tools {
+        position: absolute;
+        top: 6px;
+        right: 6px;
+        z-index: 2;
+        display: flex;
+        gap: 6px;
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.12s ease;
+      }
+      #transLayer:hover .trans-tools,
+      #transLayer .trans-tools:focus-within {
+        opacity: 1;
+        pointer-events: auto;
+      }
+      #transLayer .trans-tools button {
+        height: 24px;
+        padding: 0 9px;
+        border: 1px solid var(--glass-border);
+        border-radius: var(--radius-sm);
+        background: var(--glass);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        color: var(--label);
+        font-size: 11.5px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+      #transLayer .trans-tools button:hover {
+        background: var(--fill-hover);
+      }
+      #transLayer .trans-tools button:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 1px;
+      }
+      .trans-line {
+        position: absolute;
+        display: flex;
+        align-items: center;
+        overflow: hidden;
+      }
+      .trans-line > span {
+        display: inline-block;
+        flex: 0 0 auto;
+        white-space: nowrap;
+        line-height: 1.1;
+        font-weight: 600;
+        color: var(--label);
+        text-shadow: var(--trans-text-shadow);
+        transform-origin: left center;
+      }
+
+      /* 翻译等待动画：贴着选区中心的玻璃胶囊 + 旋转指示器 */
+      #transLoading {
+        position: fixed;
+        z-index: 18;
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        padding: 9px 15px;
+        border-radius: 999px;
+        background: var(--glass);
+        backdrop-filter: blur(20px) saturate(1.3);
+        -webkit-backdrop-filter: blur(20px) saturate(1.3);
+        border: 1px solid var(--glass-border);
+        box-shadow: var(--shadow), var(--hairline);
+        color: var(--label);
+        font-size: 12.5px;
+        font-weight: 500;
+        white-space: nowrap;
+        pointer-events: none;
+        transform: translate(-50%, -50%);
+      }
+      #transLoading[hidden] {
+        display: none;
+      }
+      #transLoading .trans-spinner {
+        width: 15px;
+        height: 15px;
+        border-radius: 50%;
+        border: 2px solid var(--spinner-track);
+        border-top-color: var(--accent);
+        animation: spin 0.8s linear infinite;
+        flex: 0 0 auto;
+      }
+
       @keyframes spin {
         to {
           transform: rotate(360deg);
@@ -498,7 +775,9 @@
         #tools,
         #bar,
         #status,
-        #aiPanel {
+        #aiPanel,
+        #transLayer,
+        #transLoading {
           background: var(--glass-solid);
           backdrop-filter: none;
           -webkit-backdrop-filter: none;
@@ -583,6 +862,15 @@
         <svg viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 012-2h2M16 4h2a2 2 0 012 2v2M20 16v2a2 2 0 01-2 2h-2M8 20H6a2 2 0 01-2-2v-2" /><path d="M8 9h8M8 12h8M8 15h5" /></svg>
         <span data-i18n="extractText">提取文字</span>
       </button>
+      <button data-act="translate" aria-label="翻译" data-i18n-aria="translate">
+        <svg viewBox="0 0 24 24"><path d="M4 5h8M8 5c0 4-1.8 7-4.2 8.6M5.6 9.2c1 2 2.8 3.8 4.9 4.8" /><path d="M12.6 19l4-10 4 10M14.1 15h5" /></svg>
+        <span data-i18n="translate">翻译</span>
+      </button>
+      <button id="transDirBtn" class="transdir" data-act="dir" aria-label="翻译方向" data-i18n-aria="transDir">
+        <span class="dir-lang" data-dir-role="zh" data-i18n="langZhShort">中</span>
+        <svg class="dir-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15M13 6l6 6-6 6" /></svg>
+        <span class="dir-lang" data-dir-role="en" data-i18n="langEnShort">英</span>
+      </button>
       <button data-act="ai" aria-label="AI 识图" data-i18n-aria="aiVision">
         <svg viewBox="0 0 24 24"><path d="M12 3l1.6 3.9L17.5 8.5l-3.9 1.6L12 14l-1.6-3.9L6.5 8.5l3.9-1.6z" /><path d="M18 14l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z" /></svg>
         <span data-i18n="aiVision">AI 识图</span>
@@ -601,13 +889,31 @@
     <input id="textInput" type="text" />
     <div id="aiPanel">
       <div class="ai-head">
-        <span class="ai-title"><span class="ai-badge">AI</span> <span data-i18n="answer">回答</span></span>
+        <span class="ai-title"><span class="ai-badge">AI</span> <span data-i18n="aiChat">AI 对话</span></span>
         <div class="ai-actions">
           <button id="aiCopy" data-i18n="copy">复制</button>
           <button id="aiClose" data-i18n="close">关闭</button>
         </div>
       </div>
       <div id="aiBody"></div>
+      <form id="aiComposer">
+        <textarea id="aiInput" rows="1" placeholder="继续提问…" data-i18n-placeholder="aiInputPlaceholder"></textarea>
+        <button id="aiSend" type="submit" data-i18n="send">发送</button>
+      </form>
+    </div>
+    <!-- 译文覆盖层：位置/尺寸由 clip.ts 对齐选区，行内文字按 OCR 行框缩放贴合 -->
+    <div id="transLayer" hidden>
+      <div class="trans-tools">
+        <button id="transToggleBtn" aria-label="显示原文"><span id="transToggleLabel">原文</span></button>
+        <button id="transCopy" data-i18n="copyTranslation">复制译文</button>
+        <button id="transClose" data-i18n="close">关闭</button>
+      </div>
+      <div id="transBody"></div>
+    </div>
+    <!-- 翻译等待动画：检测/识别/翻译期间显示在选区中心 -->
+    <div id="transLoading" hidden>
+      <span class="trans-spinner" aria-hidden="true"></span>
+      <span id="transLoadingText">正在翻译…</span>
     </div>
     <div id="status"></div>
     <script type="module" src="/src/clip.ts"></script>
