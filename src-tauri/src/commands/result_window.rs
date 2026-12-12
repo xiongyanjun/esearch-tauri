@@ -8,6 +8,8 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 
+use crate::LockExt;
+
 /// 一行识别结果：`x/y/w/h` 是相对框选图片的物理像素包围盒。
 #[derive(Clone, Serialize, Deserialize)]
 pub struct OcrLine {
@@ -38,7 +40,7 @@ pub async fn show_ocr_result(
     text: String,
     lines: Vec<OcrLine>,
 ) -> Result<(), String> {
-    *app.state::<OcrResultState>().0.lock().unwrap() = Some(OcrPayload { image, text, lines });
+    *app.state::<OcrResultState>().0.lock_recover() = Some(OcrPayload { image, text, lines });
 
     // 主窗可能还是 420×44 的控制栏（或设置视图），先换成结果尺寸；
     // 已经在结果视图时保持用户调整过的尺寸/位置不动。
@@ -59,8 +61,7 @@ pub async fn show_ocr_result(
 pub fn get_ocr_result(state: State<'_, OcrResultState>) -> Result<OcrPayload, String> {
     state
         .0
-        .lock()
-        .unwrap()
+        .lock_recover()
         .clone()
         .ok_or_else(|| "暂无识别结果".to_string())
 }

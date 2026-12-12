@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { getRunner, ocrLines, setOcrProgress } from "./ocr";
+import { createAiChat } from "./ai-chat";
 import { resolveTheme, THEME_KEY } from "./shared";
 import { applyI18n, initLangSync, t } from "./i18n";
 
@@ -168,13 +169,6 @@ let drawing: Ann | null = null;
 let busy = false;
 // AI 面板当前展示的最新回答（用于「复制」）。
 let aiAnswer = "";
-/** AI 对话历史（OpenAI 兼容消息）；首条含选区截图，后续追问原样带上。 */
-type AiContent = string | Array<Record<string, unknown>>;
-type AiMessage = { role: "user" | "assistant"; content: AiContent };
-let aiMessages: AiMessage[] = [];
-let aiBusy = false;
-/** 对话代次：重新识图 / 重置框选后，旧请求的回包直接丢弃。 */
-let aiGen = 0;
 
 type StatusKind = "info" | "ok" | "err";
 
@@ -873,131 +867,67 @@ function positionAiPanel() {
   aiPanel.style.top = `${py}px`;
 }
 
-/** 清空当前对话（开始新一轮识图 / 重置框选时）。 */
-function resetAiChat() {
-  aiGen++;
-  aiBody.textContent = "";
-  aiMessages = [];
-  aiAnswer = "";
-  aiBusy = false;
-  aiInput.value = "";
-  autoGrowAiInput();
-  setAiComposerEnabled(false);
-}
-
-/** 首轮识图成功前不允许追问，避免没有上下文地空聊。 */
-function setAiComposerEnabled(on: boolean) {
-  aiInput.disabled = !on;
-  aiSend.disabled = !on;
-}
-
-function appendAiMsg(
-  role: "user" | "assistant",
-  text: string,
-  kind?: "loading" | "error",
-): HTMLDivElement {
-  const msg = document.createElement("div");
-  msg.className = `ai-msg ${role}${kind ? ` ${kind}` : ""}`;
-  const bubble = document.createElement("div");
-  bubble.className = "ai-bubble";
-  bubble.textContent = text;
-  msg.appendChild(bubble);
-  aiBody.appendChild(msg);
-  aiBody.scrollTop = aiBody.scrollHeight;
-  positionAiPanel();
-  return msg;
-}
-
-function autoGrowAiInput() {
-  aiInput.style.height = "auto";
-  // border-box 下 scrollHeight 不含上下边框，补 2px 才不会出现细滚动条。
-  aiInput.style.height = `${Math.min(aiInput.scrollHeight + 2, 96)}px`;
-  positionAiPanel();
-}
+/** 覆盖窗的 AI 对话：首轮识图 + 后续追问，状态机与主窗结果视图共用。 */
+const aiChat = createAiChat({
+  body: aiBody,
+  input: aiInput,
+  form: aiComposer,
+  sendButton: aiSend,
+  msgClass: "ai-msg",
+  bubbleClass: "ai-bubble",
+  maxInputHeight: 96,
+  onAnswer: (answer) => {
+    aiAnswer = answer ?? "";
+  },
+  onChange: positionAiPanel,
+  onEscape: (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    hideAiPanel();
+  },
+});
 
 /** 把选区图像（含标注）发给视觉大模型识别；成功后保留这一轮（含图）作为对话历史。 */
 async function doAiImage() {
-  if (busy || aiBusy) return;
+  if (busy || aiChat.isBusy()) return;
   if (rect.w < 2 || rect.h < 2) return;
   busy = true;
   hideTransLayer();
-  resetAiChat();
-  const gen = aiGen;
   aiPanel.style.display = "flex";
-  appendAiMsg("user", t("aiImageSent"));
-  const loading = appendAiMsg("assistant", t("aiLoading"), "loading");
-  positionAiPanel();
+  // 首轮实际使用的提示词与图片要原样放进历史，供后续追问使用。
+  let promptUsed = "";
+  let imageB64 = "";
   try {
-    const bytes = await canvasBytes(exportCanvas());
-    const imageB64 = bytesToBase64(bytes);
-    // 提示词留空 → Rust 使用主窗配置的「识图提示词」，未配置则用内置默认；
-    // 返回值同时带回实际使用的提示词，续聊时原样放回历史。
-    const reply = await invoke<{ answer: string; prompt: string }>("llm_chat_image", {
-      imageB64,
-      prompt: "",
-      lang: document.documentElement.lang,
-    });
-    loading.remove();
-    if (gen !== aiGen) return;
-    aiAnswer = reply.answer;
-    aiMessages = [
-      {
-        role: "user",
-        content: [
-          { type: "text", text: reply.prompt },
-          { type: "image_url", image_url: { url: `data:image/png;base64,${imageB64}` } },
-        ],
+    await aiChat.ask({
+      label: t("aiImageSent"),
+      loadingText: t("aiLoading"),
+      request: async () => {
+        const bytes = await canvasBytes(exportCanvas());
+        imageB64 = bytesToBase64(bytes);
+        // 提示词留空 → Rust 使用主窗配置的「识图提示词」，未配置则用内置默认；
+        // 返回值同时带回实际使用的提示词。
+        const reply = await invoke<{ answer: string; prompt: string }>("llm_chat_image", {
+          imageB64,
+          prompt: "",
+          lang: document.documentElement.lang,
+        });
+        promptUsed = reply.prompt;
+        return reply.answer;
       },
-      { role: "assistant", content: reply.answer },
-    ];
-    appendAiMsg("assistant", reply.answer);
-    setAiComposerEnabled(true);
-    autoGrowAiInput();
-  } catch (e) {
-    loading.remove();
-    if (gen !== aiGen) return;
-    aiAnswer = "";
-    appendAiMsg("assistant", t("aiFailed", { err: e }), "error");
-    setAiComposerEnabled(false);
+      buildHistory: (answer) => [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: promptUsed },
+            { type: "image_url", image_url: { url: `data:image/png;base64,${imageB64}` } },
+          ],
+        },
+        { role: "assistant", content: answer },
+      ],
+    });
   } finally {
     busy = false;
-    if (gen === aiGen) positionAiPanel();
-  }
-}
-
-/** 在识图结果上继续追问：带上完整历史（含首轮截图）再请求一次。 */
-async function sendAiFollowup() {
-  if (aiBusy) return;
-  const text = aiInput.value.trim();
-  if (!text || aiMessages.length === 0) return;
-  const gen = aiGen;
-  aiInput.value = "";
-  autoGrowAiInput();
-  appendAiMsg("user", text);
-  aiMessages.push({ role: "user", content: text });
-  aiBusy = true;
-  setAiComposerEnabled(false);
-  const loading = appendAiMsg("assistant", t("aiThinking"), "loading");
-  try {
-    const answer = await invoke<string>("llm_chat_messages", { messages: aiMessages });
-    loading.remove();
-    if (gen !== aiGen) return;
-    aiMessages.push({ role: "assistant", content: answer });
-    aiAnswer = answer;
-    appendAiMsg("assistant", answer);
-  } catch (e) {
-    loading.remove();
-    if (gen !== aiGen) return;
-    // 失败的一轮不留在历史里，避免下次追问带着一条没有回答的用户消息。
-    aiMessages.pop();
-    appendAiMsg("assistant", t("aiRequestFailed", { err: e }), "error");
-  } finally {
-    if (gen === aiGen) {
-      aiBusy = false;
-      setAiComposerEnabled(aiMessages.length > 0);
-      aiInput.focus();
-      positionAiPanel();
-    }
+    positionAiPanel();
   }
 }
 
@@ -1018,23 +948,6 @@ aiCopy.addEventListener("click", async () => {
 });
 aiClose.addEventListener("click", hideAiPanel);
 
-aiComposer.addEventListener("submit", (e) => {
-  e.preventDefault();
-  void sendAiFollowup();
-});
-aiInput.addEventListener("input", autoGrowAiInput);
-aiInput.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.shiftKey) {
-    e.preventDefault();
-    e.stopPropagation();
-    void sendAiFollowup();
-  } else if (e.key === "Escape") {
-    e.preventDefault();
-    e.stopPropagation();
-    hideAiPanel();
-  }
-});
-
 // ---------- 翻译：OCR 选区文字 → 大模型逐行翻译 → 原位覆盖 ----------
 type OcrLine = { text: string; box: { x: number; y: number; w: number; h: number } };
 
@@ -1047,24 +960,20 @@ function markTransToggle() {
   transToggleBtn.setAttribute("aria-label", tip);
 }
 
-/** 新译文出现时回到「译文」视图（切换按钮始终在译文层的工具条里）。 */
-function showTransToggle() {
-  showingOriginal = false;
-  transLayer.classList.remove("show-original");
-  markTransToggle();
-}
+/// 翻译层当前展示的内容。
+type TransView = "translated" | "original";
 
-function hideTransToggle() {
-  showingOriginal = false;
-  transLayer.classList.remove("show-original");
+/** 翻译视图的唯一入口：显示译文 / 显示原文 / 收起前复位都走这里，避免状态分散在多处。 */
+function setTransView(view: TransView) {
+  showingOriginal = view === "original";
+  transLayer.classList.toggle("show-original", showingOriginal);
+  markTransToggle();
 }
 
 /** 在译文与原图之间切换：仅隐藏行文字与毛玻璃底，选区本身与操作栏保持可用。 */
 function toggleTransView() {
   if (transLayer.hidden) return;
-  showingOriginal = !showingOriginal;
-  transLayer.classList.toggle("show-original", showingOriginal);
-  markTransToggle();
+  setTransView(showingOriginal ? "translated" : "original");
 }
 
 function hideTransLayer() {
@@ -1072,7 +981,7 @@ function hideTransLayer() {
   transBody.textContent = "";
   translatedText = "";
   transItems = [];
-  hideTransToggle();
+  setTransView("translated");
 }
 
 /** 等待动画贴着选区中心，并限制在选区所在屏内。 */
@@ -1149,7 +1058,7 @@ function renderTranslation(lines: OcrLine[], out: string[]) {
     text: (out[i] ?? "").trim(),
     box: { ...l.box },
   }));
-  showTransToggle();
+  setTransView("translated");
 }
 
 async function doTranslate() {
@@ -1375,7 +1284,7 @@ function resetState() {
   hideAiPanel();
   hideTransLayer();
   hideTransLoading();
-  resetAiChat();
+  aiChat.reset();
   rect = { x: 0, y: 0, w: 0, h: 0 };
   annotations = [];
   redoStack = [];

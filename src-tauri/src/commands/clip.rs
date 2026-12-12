@@ -14,6 +14,8 @@ use tauri::{
 };
 use xcap::Monitor;
 
+use crate::LockExt;
+
 #[derive(Clone)]
 pub struct ClipShot {
     /// 抓屏的原始 RGBA 字节（width*height*4）。不做 PNG 编码/落盘/base64 ——
@@ -644,8 +646,8 @@ pub async fn open_clip(app: &AppHandle) -> Result<(), String> {
         "[start_clip] virtual desktop {geo:?}, {} window(s)",
         all_windows.len()
     );
-    *state.shot.lock().unwrap() = Some(shot);
-    *state.windows.lock().unwrap() = all_windows;
+    *state.shot.lock_recover() = Some(shot);
+    *state.windows.lock_recover() = all_windows;
 
     // 覆盖窗：已存在就复用，显示器重排后重新定位
     let win = match app.get_webview_window("clip") {
@@ -666,7 +668,7 @@ pub async fn open_clip(app: &AppHandle) -> Result<(), String> {
     };
     // 每次打开都钉一次物理几何：启动预建时窗口可能刚经历 DPI 切换、被放大过
     pin_geometry(&win, geo, virtual_scale(&mons, geo));
-    *state.geo.lock().unwrap() = Some(geo);
+    *state.geo.lock_recover() = Some(geo);
 
     // 旧版“每屏一个覆盖窗”（clip-0、clip-1…）若还在，直接藏掉
     for (label, w) in app.webview_windows() {
@@ -734,7 +736,7 @@ pub fn precreate_clip(app: &AppHandle) -> Result<(), String> {
     };
     // 建窗时窗口可能落在 DPI 不同的屏上而被异步放大：等 DPI 稳定后按物理像素钉一次
     pin_geometry(&win, geo, virtual_scale(&mons, geo));
-    *state.geo.lock().unwrap() = Some(geo);
+    *state.geo.lock_recover() = Some(geo);
     Ok(())
 }
 
@@ -825,7 +827,7 @@ pub fn get_clip_windows(state: State<'_, ClipState>) -> ClipHoverInfo {
 #[tauri::command]
 pub fn get_clip_image_rgba(state: State<'_, ClipState>) -> Result<tauri::ipc::Response, String> {
     // 直接借锁里的数据拼返回包，避免再复制一份 30MB 级的 RGBA
-    let guard = state.shot.lock().unwrap();
+    let guard = state.shot.lock_recover();
     let shot = guard.as_ref().ok_or_else(|| "无截图缓存".to_string())?;
     let mut out = Vec::with_capacity(8 + shot.rgba.len());
     out.extend_from_slice(&shot.width.to_le_bytes());

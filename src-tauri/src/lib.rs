@@ -1,4 +1,7 @@
 mod commands;
+mod lock_ext;
+
+pub use lock_ext::LockExt;
 
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
@@ -48,11 +51,11 @@ pub fn run() {
             // 初始化全局热键：先同步填好 UI 展示值，再在后台线程注册
             //（注册会阻塞等待主线程，必须在 worker 上跑，避免死锁）。
             let initial = commands::read_saved_accel(app.handle());
-            *app.state::<commands::HotkeyState>().accel.lock().unwrap() = initial;
+            *app.state::<commands::HotkeyState>().accel.lock_recover() = initial;
             let hk_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let effective = commands::init_hotkey(&hk_handle);
-                *hk_handle.state::<commands::HotkeyState>().accel.lock().unwrap() = effective;
+                *hk_handle.state::<commands::HotkeyState>().accel.lock_recover() = effective;
             });
 
             let clip_item = MenuItem::with_id(app, "clip", "框选截图", true, None::<&str>)?;

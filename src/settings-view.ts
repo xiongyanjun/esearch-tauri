@@ -262,6 +262,10 @@ export function initSettingsView(opts: { onClose: () => void }): SettingsView {
   const llmBase = document.getElementById("llm-base") as HTMLInputElement;
   const llmKey = document.getElementById("llm-key") as HTMLInputElement;
   const llmModel = document.getElementById("llm-model") as HTMLInputElement;
+  const llmTranslateModel = document.getElementById("llm-translate-model") as HTMLInputElement;
+  const llmTranslateReasoning = document.getElementById(
+    "llm-translate-reasoning",
+  ) as HTMLSelectElement;
   const llmSystem = document.getElementById("llm-system") as HTMLTextAreaElement;
   const llmKeyToggle = document.getElementById("llm-key-toggle") as HTMLButtonElement;
 
@@ -271,6 +275,8 @@ export function initSettingsView(opts: { onClose: () => void }): SettingsView {
     model: "",
     system_prompt: "",
     image_prompt: "",
+    translate_model: "",
+    translate_reasoning: "",
   };
   let llmDirty = false;
   let llmSaveTimer = 0;
@@ -281,6 +287,8 @@ export function initSettingsView(opts: { onClose: () => void }): SettingsView {
       llmBase.value = llmLoaded.base_url || "";
       llmKey.value = llmLoaded.api_key || "";
       llmModel.value = llmLoaded.model || "";
+      llmTranslateModel.value = llmLoaded.translate_model || "";
+      llmTranslateReasoning.value = llmLoaded.translate_reasoning || "";
       llmSystem.value = llmLoaded.system_prompt || "";
     } catch (e) {
       setStatus(t("llmReadFailed", { err: e }), "err");
@@ -301,6 +309,8 @@ export function initSettingsView(opts: { onClose: () => void }): SettingsView {
       base_url: llmBase.value.trim(),
       api_key: llmKey.value.trim(),
       model: llmModel.value.trim(),
+      translate_model: llmTranslateModel.value.trim(),
+      translate_reasoning: llmTranslateReasoning.value,
       system_prompt: llmSystem.value,
     };
     try {
@@ -321,9 +331,10 @@ export function initSettingsView(opts: { onClose: () => void }): SettingsView {
     llmSaveTimer = window.setTimeout(() => void flushLlm(), 500);
   }
 
-  for (const el of [llmBase, llmKey, llmModel, llmSystem]) {
+  for (const el of [llmBase, llmKey, llmModel, llmTranslateModel, llmSystem]) {
     el.addEventListener("input", scheduleLlmSave);
   }
+  llmTranslateReasoning.addEventListener("change", scheduleLlmSave);
 
   llmKeyToggle.addEventListener("click", () => {
     const show = llmKey.type === "password";

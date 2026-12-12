@@ -24,6 +24,14 @@ pub struct LlmConfig {
     /// 「AI 识图」使用的提示词；留空则用内置默认提示词。
     #[serde(default)]
     pub image_prompt: String,
+    /// 翻译专用模型；留空则沿用 `model`。
+    /// 翻译是纯文本、重吞吐的场景，和识图/问答分开配置可以在不影响识图的前提下换更快的模型。
+    #[serde(default)]
+    pub translate_model: String,
+    /// 翻译请求的思考档位（如 `none` / `low`）；留空则不发送 `reasoning` 字段。
+    /// 部分模型（如 hy4flash）只支持 high 档，关不掉；换模型时用它压掉思考开销。
+    #[serde(default)]
+    pub translate_reasoning: String,
 }
 
 fn config_path(app: &AppHandle) -> Option<PathBuf> {
@@ -62,9 +70,14 @@ fn endpoint(base: &str, suffix: &str) -> String {
     )
 }
 
-fn client() -> reqwest::Client {
+/// 纯文本请求（翻译 / 文字对话）的超时。
+const TIMEOUT_TEXT: u64 = 90;
+/// 带图片的请求超时：视觉模型要先编码图片、推理也更慢，90 秒经常不够。
+const TIMEOUT_VISION: u64 = 180;
+
+fn client(timeout_secs: u64) -> reqwest::Client {
     reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(90))
+        .timeout(std::time::Duration::from_secs(timeout_secs))
         .build()
         .unwrap_or_else(|_| reqwest::Client::new())
 }
@@ -116,13 +129,28 @@ fn chat_target(app: &AppHandle) -> Result<(String, LlmConfig), String> {
 }
 
 /// 发一次非流式对话请求并取出助手回复文本。
-async fn chat(url: &str, cfg: &LlmConfig, messages: Vec<serde_json::Value>) -> Result<String, String> {
-    let body = serde_json::json!({
-        "model": cfg.model,
+///
+/// `model` 允许翻译等场景使用独立模型；`extra` 是并入请求体的额外字段
+/// （如 `{"reasoning": {"effort": "none"}}`），空对象表示不追加。
+async fn chat(
+    url: &str,
+    cfg: &LlmConfig,
+    model: &str,
+    messages: Vec<serde_json::Value>,
+    timeout_secs: u64,
+    extra: serde_json::Value,
+) -> Result<String, String> {
+    let mut body = serde_json::json!({
+        "model": model,
         "messages": messages,
         "stream": false,
     });
-    let resp = with_auth(client().post(url), &cfg.api_key)
+    if let (Some(obj), Some(extra)) = (body.as_object_mut(), extra.as_object()) {
+        for (k, v) in extra {
+            obj.insert(k.clone(), v.clone());
+        }
+    }
+    let resp = with_auth(client(timeout_secs).post(url), &cfg.api_key)
         .json(&body)
         .send()
         .await
@@ -130,10 +158,17 @@ async fn chat(url: &str, cfg: &LlmConfig, messages: Vec<serde_json::Value>) -> R
     let status = resp.status();
     let text = resp.text().await.map_err(|e| e.to_string())?;
     if !status.is_success() {
-        return Err(format!("HTTP {status}: {}", truncate(&text, 300)));
+        // 原始响应可能带模型/网关调试细节，只记日志，不展示给用户。
+        eprintln!("[llm] HTTP {status}: {}", truncate(&text, 2000));
+        return Err(format!("请求大模型失败（HTTP {status}）"));
     }
-    let parsed: ChatResp = serde_json::from_str(&text)
-        .map_err(|e| format!("响应解析失败: {e}；原始响应: {}", truncate(&text, 300)))?;
+    let parsed: ChatResp = match serde_json::from_str(&text) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("[llm] 响应解析失败: {e}；原始响应: {}", truncate(&text, 2000));
+            return Err("大模型响应解析失败".to_string());
+        }
+    };
     let content = parsed
         .choices
         .into_iter()
@@ -141,7 +176,8 @@ async fn chat(url: &str, cfg: &LlmConfig, messages: Vec<serde_json::Value>) -> R
         .and_then(|c| c.message.content)
         .unwrap_or_default();
     if content.trim().is_empty() {
-        return Err(format!("模型返回空内容；原始响应: {}", truncate(&text, 300)));
+        eprintln!("[llm] 模型返回空内容；原始响应: {}", truncate(&text, 2000));
+        return Err("模型返回空内容".to_string());
     }
     Ok(content)
 }
@@ -163,7 +199,21 @@ pub async fn llm_chat(app: AppHandle, user_text: String) -> Result<String, Strin
         messages.push(sys);
     }
     messages.push(serde_json::json!({ "role": "user", "content": user_text }));
-    chat(&url, &cfg, messages).await
+    chat(&url, &cfg, &cfg.model, messages, TIMEOUT_TEXT, serde_json::json!({})).await
+}
+
+/// 消息数组里是否含图片（`content` 是 [{type:"image_url"},…] 形式）。
+/// 「AI 识图」的后续追问也会带图，要用更长的超时。
+fn has_image(messages: &[serde_json::Value]) -> bool {
+    messages.iter().any(|m| {
+        m.get("content")
+            .and_then(|c| c.as_array())
+            .is_some_and(|parts| {
+                parts
+                    .iter()
+                    .any(|p| p.get("type").and_then(|t| t.as_str()) == Some("image_url"))
+            })
+    })
 }
 
 /// 多轮对话：前端传入完整的 OpenAI 兼容消息数组（role + content，可含 image_url），
@@ -183,7 +233,13 @@ pub async fn llm_chat_messages(
         all.push(sys);
     }
     all.extend(messages);
-    chat(&url, &cfg, all).await
+    // 视觉会话（历史里带过图片）比纯文字慢，按内容自动选超时。
+    let timeout = if has_image(&all) {
+        TIMEOUT_VISION
+    } else {
+        TIMEOUT_TEXT
+    };
+    chat(&url, &cfg, &cfg.model, all, timeout, serde_json::json!({})).await
 }
 
 /// 从模型返回里解析出与输入等长的译文数组。
@@ -230,10 +286,14 @@ fn parse_translated(raw: &str, n: usize) -> Result<Vec<String>, String> {
     if n == 1 && !s.is_empty() {
         return Ok(vec![s.trim().trim_matches('"').trim().to_string()]);
     }
-    Err(format!(
-        "翻译结果格式不正确（需要 {n} 行，实际 {} 行）；原始返回: {}",
+    eprintln!(
+        "[llm] 翻译结果格式不正确（需要 {n} 行，实际 {} 行）；原始返回: {}",
         by_line.len(),
-        truncate(raw, 300)
+        truncate(raw, 2000)
+    );
+    Err(format!(
+        "翻译结果格式不正确（需要 {n} 行，实际 {} 行）",
+        by_line.len()
     ))
 }
 
@@ -275,7 +335,29 @@ Rules:\n\
         serde_json::json!({ "role": "system", "content": system }),
         serde_json::json!({ "role": "user", "content": user }),
     ];
-    let raw = chat(&url, &cfg, messages).await?;
+    // 翻译可以用独立模型和更低的思考档位：纯文本、重吞吐，不必和识图共用慢模型。
+    let model = {
+        let m = cfg.translate_model.trim();
+        if m.is_empty() {
+            cfg.model.as_str()
+        } else {
+            m
+        }
+    };
+    let extra = {
+        let level = cfg.translate_reasoning.trim();
+        if level.is_empty() {
+            serde_json::json!({})
+        } else {
+            serde_json::json!({ "reasoning": { "effort": level } })
+        }
+    };
+    let started = std::time::Instant::now();
+    let raw = chat(&url, &cfg, model, messages, TIMEOUT_TEXT, extra).await?;
+    eprintln!(
+        "[llm] translate model={model} lines={n} elapsed={}ms",
+        started.elapsed().as_millis()
+    );
     parse_translated(&raw, n)
 }
 
@@ -327,6 +409,6 @@ pub async fn llm_chat_image(
             { "type": "image_url", "image_url": { "url": data_url } }
         ]
     }));
-    let answer = chat(&url, &cfg, messages).await?;
+    let answer = chat(&url, &cfg, &cfg.model, messages, TIMEOUT_VISION, serde_json::json!({})).await?;
     Ok(ImageReply { answer, prompt })
 }

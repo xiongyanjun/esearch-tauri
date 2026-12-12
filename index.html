@@ -183,6 +183,21 @@
             <input id="llm-model" type="text" placeholder="如 gpt-4o-mini；识图需视觉模型" autocomplete="off" spellcheck="false" data-i18n-placeholder="modelPlaceholder" />
           </label>
           <label class="field">
+            <span data-i18n="translateModel">翻译模型</span>
+            <input id="llm-translate-model" type="text" placeholder="留空则沿用上方模型" autocomplete="off" spellcheck="false" data-i18n-placeholder="translateModelPlaceholder" />
+          </label>
+          <label class="field">
+            <span data-i18n="translateReasoning">翻译思考档位</span>
+            <select id="llm-translate-reasoning">
+              <option value="" data-i18n="translateReasoningDefault">默认（不发送）</option>
+              <option value="none">none</option>
+              <option value="low">low</option>
+              <option value="medium">medium</option>
+              <option value="high">high</option>
+              <option value="max">max</option>
+            </select>
+          </label>
+          <label class="field">
             <span data-i18n="systemPrompt">系统提示词</span>
             <textarea id="llm-system" rows="3" placeholder="用于文字提问的人设与要求；留空则使用默认。" spellcheck="false" data-i18n-placeholder="promptPlaceholder"></textarea>
           </label>

@@ -47,10 +47,17 @@ export function getRunner() {
             on: (index: number, _r: unknown, total: number) =>
               progressCb?.("rec", index + 1, total),
           },
-          // onnxruntime-web 与 onnxruntime-common 运行时兼容，类型上做一次桥接
-          // biome-ignore lint/suspicious/noExplicitAny: 桥接两套 ort 类型
+          // onnxruntime-web 与 onnxruntime-common 运行时兼容，类型上做一次桥接。
+          // ⚠️ esearch-ocr 的 `ort` 参数按 onnxruntime-common 的类型声明，而我们实际传入
+          // onnxruntime-web（版本各自独立升级），两者类型签名可能对不上，所以这里必须断言。
+          // 升级任一方后若运行时报错，先检查这两个包的版本是否兼容。
+          // biome-ignore lint/suspicious/noExplicitAny: 桥接 onnxruntime-web 与 esearch-ocr 依赖的 onnxruntime-common
           ort: ort as any,
-          // 优先 WebGPU，回退 wasm（不支持的操作会自动落到 CPU/wasm）
+          // 优先 WebGPU，回退 wasm（不支持的操作会自动落到 CPU/wasm）。
+          // `ortOption` 在 esearch-ocr 里同样只声明了 onnxruntime-common 的 SessionOptions，
+          // 与上面 `ort` 是同一类版本漂移风险：升级 ort 后若 executionProviders 不生效，
+          // 检查这里的选项名是否随版本改名。
+          // biome-ignore lint/suspicious/noExplicitAny: 同上，SessionOptions 跨包类型不一致
           ortOption: { executionProviders: eps } as any,
         });
       try {

@@ -9,6 +9,7 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 
+use crate::LockExt;
 use super::settings::{read_settings, write_settings};
 
 /// 默认快捷键（跨平台写法；Windows 上即 Ctrl+Alt+A）。
@@ -97,7 +98,7 @@ pub fn init_hotkey(app: &AppHandle) -> String {
 /// 读取当前生效的快捷键（accelerator 字符串）。
 #[tauri::command]
 pub fn get_hotkey(state: State<'_, HotkeyState>) -> String {
-    state.accel.lock().unwrap().clone()
+    state.accel.lock_recover().clone()
 }
 
 /// 设置新的全局快捷键：注册成功则生效并持久化；失败则恢复旧键并返回错误。
@@ -109,7 +110,7 @@ pub async fn set_hotkey(
     state: State<'_, HotkeyState>,
     accel: String,
 ) -> Result<String, String> {
-    let old = state.accel.lock().unwrap().clone();
+    let old = state.accel.lock_recover().clone();
     if let Err(e) = register_hotkey(&app, &accel) {
         // 注册失败：尽量恢复旧键，保证仍可用
         if !old.is_empty() {
@@ -120,7 +121,7 @@ pub async fn set_hotkey(
     if let Err(e) = write_saved(&app, &accel) {
         eprintln!("[hotkey] 写入配置失败: {e}");
     }
-    *state.accel.lock().unwrap() = accel.clone();
+    *state.accel.lock_recover() = accel.clone();
     // 主窗控制栏的截图按钮 tooltip 据此更新
     let _ = app.emit("hotkey-changed", &accel);
     Ok(accel)

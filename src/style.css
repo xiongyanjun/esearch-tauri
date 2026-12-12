@@ -489,7 +489,8 @@ textarea {
   color: var(--label-2);
   font-size: 12px;
 }
-.field input {
+.field input,
+.field select {
   width: 100%;
   height: 32px;
   padding: 0 10px;
@@ -502,10 +503,14 @@ textarea {
   user-select: text;
   transition: border-color 0.12s ease, box-shadow 0.12s ease;
 }
+.field select {
+  cursor: pointer;
+}
 .field input::placeholder {
   color: var(--label-3);
 }
-.field input:focus {
+.field input:focus,
+.field select:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
 }

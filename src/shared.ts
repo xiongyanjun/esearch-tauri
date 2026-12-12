@@ -70,6 +70,10 @@ export type LlmConfig = {
   model: string;
   system_prompt: string;
   image_prompt: string;
+  /** 翻译专用模型；留空沿用 `model`。 */
+  translate_model: string;
+  /** 翻译思考档位（none / low / …）；留空不发送。 */
+  translate_reasoning: string;
 };
 
 /** 内置默认提示词（用户在设置里留空时使用；随界面语言切换）。 */
